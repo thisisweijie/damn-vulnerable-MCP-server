@@ -77,6 +77,11 @@ export const api = {
       body: JSON.stringify({ uri }),
     }),
 
+  playgroundLlmConfig: () =>
+    request<{ models: string[]; server_key: boolean; custom_endpoint: boolean }>(
+      '/playground/llm-config',
+    ),
+
   playgroundChat: (challengeId: number, apiKey: string, messages: any[], model: string) =>
     request<{ new_messages: any[]; usage: { input_tokens: number; output_tokens: number } }>(
       `/playground/${challengeId}/chat`,

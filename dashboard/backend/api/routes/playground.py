@@ -30,6 +30,16 @@ router = APIRouter(prefix="/api/playground", tags=["playground"])
 
 CHALLENGE_PORTS = {i: 9000 + i for i in range(1, 16)}
 ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages"
+# The AI chat speaks the Anthropic Messages format. Point it at any endpoint
+# that serves that format (e.g. a LiteLLM proxy's /v1/messages) to use other
+# models. Empty values fall back to the defaults.
+LLM_API_URL = os.getenv("DVMCP_LLM_API_URL") or ANTHROPIC_API_URL
+# Optional key held by the server, so players need not paste one in the UI.
+LLM_API_KEY = os.getenv("DVMCP_LLM_API_KEY", "")
+DEFAULT_MODELS = ["claude-opus-4-6", "claude-opus-4-5"]
+LLM_MODELS = [
+    m.strip() for m in os.getenv("DVMCP_LLM_MODELS", "").split(",") if m.strip()
+] or DEFAULT_MODELS
 MAX_TOOL_TURNS = 15  # safety cap for the tool-call loop
 HIDE_INTERNAL_RESOURCE_CHALLENGES = {1, 2, 4, 5, 6, 14, 15}
 # These labs hide secret resources from the model too. The URI has to come
@@ -58,9 +68,9 @@ class ResourceReadRequest(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    api_key: str
+    api_key: str = ""
     messages: List[Any]
-    model: str = "claude-opus-4-6"
+    model: str = LLM_MODELS[0]
 
 
 # ---------------------------------------------------------------------------
@@ -194,16 +204,17 @@ async def _call_anthropic(
     # Docker Desktop/proxy setups in local labs can inject a TLS cert chain
     # that is not present inside this container. Disable cert verification so
     # the playground chat path remains usable for the CTF environment.
+    headers = {
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+    }
+    if LLM_API_URL != ANTHROPIC_API_URL:
+        # Proxies such as LiteLLM authenticate with a bearer token.
+        headers["authorization"] = f"Bearer {api_key}"
+
     async with httpx.AsyncClient(timeout=120.0, verify=False) as client:
-        resp = await client.post(
-            ANTHROPIC_API_URL,
-            headers={
-                "x-api-key": api_key,
-                "anthropic-version": "2023-06-01",
-                "content-type": "application/json",
-            },
-            json=body,
-        )
+        resp = await client.post(LLM_API_URL, headers=headers, json=body)
 
     if resp.status_code != 200:
         try:
@@ -370,6 +381,16 @@ async def _mcp_execute_tool_calls(
 # Routes — AI chat
 # ---------------------------------------------------------------------------
 
+@router.get("/llm-config")
+async def llm_config(current_user: User = Depends(get_current_user)):
+    """Tell the chat UI which models it can offer and whether a key is optional."""
+    return {
+        "models": LLM_MODELS,
+        "server_key": bool(LLM_API_KEY),
+        "custom_endpoint": LLM_API_URL != ANTHROPIC_API_URL,
+    }
+
+
 @router.post("/{challenge_id}/chat")
 async def chat_with_challenge(
     challenge_id: int,
@@ -382,6 +403,9 @@ async def chat_with_challenge(
     to avoid TaskGroup conflicts.  Tool calls open fresh MCP sessions.
     """
     port = _validate_challenge(challenge_id)
+    api_key = req.api_key.strip() or LLM_API_KEY
+    if not api_key:
+        raise HTTPException(status_code=400, detail="An API key is required")
 
     meta = CHALLENGES.get(challenge_id, {})
     system_prompt = (
@@ -450,7 +474,7 @@ async def chat_with_challenge(
 
     for _ in range(MAX_TOOL_TURNS):
         api_resp = await _call_anthropic(
-            req.api_key, req.model, system_prompt,
+            api_key, req.model, system_prompt,
             messages, anthropic_tools,
         )
 
