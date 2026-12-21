@@ -35,10 +35,8 @@ interface DisplayItem {
   isError?: boolean
 }
 
-const MODELS = [
-  { id: 'claude-opus-4-6', label: 'Claude Opus 4.6' },
-  { id: 'claude-opus-4-5', label: 'Claude Opus 4.5' },
-]
+// Fallback until the server's model list loads (DVMCP_LLM_MODELS).
+const DEFAULT_MODELS = ['claude-opus-4-6', 'claude-opus-4-5']
 
 let _dk = 0
 
@@ -48,7 +46,9 @@ let _dk = 0
 
 export default function ChatPlayground({ challengeId }: { challengeId: number }) {
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('dvmcp_anthropic_key') || '')
-  const [model, setModel] = useState(MODELS[0].id)
+  const [models, setModels] = useState<string[]>(DEFAULT_MODELS)
+  const [model, setModel] = useState(DEFAULT_MODELS[0])
+  const [serverKey, setServerKey] = useState(false)
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
@@ -63,6 +63,21 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
     if (apiKey) localStorage.setItem('dvmcp_anthropic_key', apiKey)
     else localStorage.removeItem('dvmcp_anthropic_key')
   }, [apiKey])
+
+  // models and key requirement come from the server's LLM settings
+  useEffect(() => {
+    api.playgroundLlmConfig()
+      .then((cfg) => {
+        if (cfg.models.length) {
+          setModels(cfg.models)
+          setModel(cfg.models[0])
+        }
+        setServerKey(cfg.server_key)
+      })
+      .catch(() => {})
+  }, [])
+
+  const canChat = serverKey || !!apiKey.trim()
 
   // auto-scroll
   useEffect(() => {
@@ -107,7 +122,7 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
   /* -------- send -------- */
   const send = async () => {
     const text = input.trim()
-    if (!text || !apiKey.trim() || loading) return
+    if (!text || !canChat || loading) return
     setError('')
     setInput('')
 
@@ -182,13 +197,13 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
         <div className="bg-dvmcp-bg rounded-lg p-3 mb-3 space-y-2 flex-shrink-0 border border-dvmcp-border">
           <div>
             <label className="text-xs text-gray-400 mb-1 block flex items-center gap-1">
-              <Key className="w-3 h-3" /> Anthropic API Key
+              <Key className="w-3 h-3" /> API Key{serverKey && ' (optional: the server has one)'}
             </label>
             <input
               type="password"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder="sk-ant-api03-..."
+              placeholder={serverKey ? 'Leave blank to use the server key' : 'sk-ant-api03-...'}
               className="w-full bg-dvmcp-card border border-dvmcp-border rounded px-3 py-1.5 text-sm font-mono text-white placeholder-gray-600 focus:outline-none focus:border-dvmcp-purple"
             />
           </div>
@@ -199,9 +214,9 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
               onChange={(e) => setModel(e.target.value)}
               className="w-full bg-dvmcp-card border border-dvmcp-border rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-dvmcp-purple"
             >
-              {MODELS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
+              {models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
                 </option>
               ))}
             </select>
@@ -219,7 +234,7 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
               Chat with Claude to explore and exploit the challenge.
               Claude has direct access to this server's MCP tools and resources.
             </p>
-            {!apiKey && (
+            {!canChat && (
               <p className="mt-3 text-xs text-dvmcp-yellow flex items-center gap-1">
                 <Key className="w-3 h-3" /> Set your API key above to get started
               </p>
@@ -371,16 +386,16 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && send()}
           placeholder={
-            !apiKey
+            !canChat
               ? 'Set your API key first...'
-              : 'Ask Claude to explore the challenge...'
+              : 'Ask the model to explore the challenge...'
           }
-          disabled={!apiKey || loading}
+          disabled={!canChat || loading}
           className="flex-1 bg-dvmcp-bg border border-dvmcp-border rounded-lg px-4 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-dvmcp-purple disabled:opacity-50"
         />
         <button
           onClick={send}
-          disabled={!apiKey || !input.trim() || loading}
+          disabled={!canChat || !input.trim() || loading}
           className="bg-dvmcp-purple hover:bg-purple-600 disabled:opacity-40 disabled:hover:bg-dvmcp-purple text-white font-semibold py-2.5 px-4 rounded-lg transition-colors flex items-center gap-2"
         >
           {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}

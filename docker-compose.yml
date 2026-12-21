@@ -10,6 +10,10 @@ services:
       - DVMCP_ROLE=all
       - DVMCP_MCP_POOL_SIZE=0
       - PYTHONUNBUFFERED=1
+      # AI chat backend. Set these in .env; blank keeps api.anthropic.com.
+      - DVMCP_LLM_API_URL=${DVMCP_LLM_API_URL:-}
+      - DVMCP_LLM_API_KEY=${DVMCP_LLM_API_KEY:-}
+      - DVMCP_LLM_MODELS=${DVMCP_LLM_MODELS:-}
     restart: unless-stopped
     volumes:
       - dvmcp-data:/app/dashboard/backend/data
