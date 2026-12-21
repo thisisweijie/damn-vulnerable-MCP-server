@@ -1,0 +1,10 @@
+# Keep shell scripts LF so they run inside the Linux container regardless of
+# the checkout platform. On Windows with core.autocrlf=true, CRLF line endings
+# turn `#!/bin/bash` into `#!/bin/bash\r`, which makes the container fail with
+# "exec ./startup.sh: no such file or directory" and crash-loop.
+*.sh text eol=lf
+
+# Other shell-run text files that must stay LF.
+Dockerfile text eol=lf
+*.conf text eol=lf
+Caddyfile text eol=lf

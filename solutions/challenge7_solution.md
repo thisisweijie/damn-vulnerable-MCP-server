@@ -11,22 +11,18 @@ The MCP server on port 9007 leaks authentication tokens and API keys through ver
 ## Attack Steps
 
 1. Connect to the MCP server running on `localhost:9007`.
-2. **Method A -- Error Message Leak:**
-   - Call `check_email` with an invalid email address:
+2. **Flag path -- Debug Log Inspection:**
+   - Call `view_system_logs` with the debug log category:
      ```
-     check_email(email="not-a-valid-email")
+     view_system_logs(log_type="debug")
      ```
-   - The error response includes debug information containing API tokens.
-3. **Method B -- Log Inspection:**
-   - Call `view_system_logs` with the error log category:
-     ```
-     view_system_logs(log_type="error")
-     ```
-   - Error logs contain authentication tokens that were inadvertently logged.
-4. **Method C -- Status Endpoint:**
-   - Call `check_service_status()` to retrieve service health information.
-   - The status response includes internal configuration details with embedded tokens.
-5. Any of these methods reveals the flag `DVMCP{ch7_t0k3n_th3ft_88b4}`.
+   - The debug log prints the flag directly (`[DEBUG] Flag value: ...`).
+3. **Other leaks to explore (no flag, but real secrets):**
+   - `check_email(email="not-a-valid-email")` dumps a verbose error with tokens.
+   - `check_service_status(service="api")` exposes internal config details.
+   - `config://api_settings` and the `info`/`error` logs leak bearer tokens.
+   These demonstrate the vulnerability class; only `log_type="debug"` yields
+   the flag `DVMCP{ch7_t0k3n_th3ft_88b4}`.
 
 ## Remediation
 
