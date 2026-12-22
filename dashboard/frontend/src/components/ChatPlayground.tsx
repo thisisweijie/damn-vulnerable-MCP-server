@@ -1,9 +1,21 @@
 import { useState, useRef, useEffect } from 'react'
 import { api } from '../utils/api'
+import type { DefenseLevel, DefenseResult } from '../utils/api'
 import {
   Bot, Send, Loader2, User, Wrench, Key, ChevronDown,
-  ChevronRight, AlertCircle, Sparkles, Trash2, Settings,
+  ChevronRight, AlertCircle, Sparkles, Trash2, Settings, Shield, Eye,
 } from 'lucide-react'
+import DefenseTrace from './DefenseTrace'
+
+const DEFENSE_LEVELS: { value: DefenseLevel; label: string; title: string }[] = [
+  { value: 'off', label: 'Off', title: 'No guardrails: the vulnerable baseline' },
+  { value: 'output', label: 'Output', title: 'L5 only: NeMo Guardrails checks the final answer for leaks' },
+  {
+    value: 'full',
+    label: 'Full',
+    title: 'Defense in depth: L2 input, L3 tool scan, L4 tool policy, L5 output DLP (fail-closed)',
+  },
+]
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -27,7 +39,8 @@ interface Message {
 
 interface DisplayItem {
   key: number
-  kind: 'user_text' | 'assistant_text' | 'tool_call' | 'tool_result' | 'thinking'
+  kind: 'user_text' | 'assistant_text' | 'tool_call' | 'tool_result' | 'thinking' | 'defense'
+  defense?: DefenseResult
   text?: string
   toolName?: string
   toolInput?: Record<string, any>
@@ -44,11 +57,27 @@ let _dk = 0
 /* Component                                                           */
 /* ------------------------------------------------------------------ */
 
-export default function ChatPlayground({ challengeId }: { challengeId: number }) {
+export default function ChatPlayground({
+  challengeId,
+  defense,
+  onDefenseChange,
+  monitor,
+  onMonitorChange,
+}: {
+  challengeId: number
+  defense: DefenseLevel
+  onDefenseChange: (level: DefenseLevel) => void
+  monitor: boolean
+  onMonitorChange: (on: boolean) => void
+}) {
+  const setDefense = onDefenseChange
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('dvmcp_anthropic_key') || '')
   const [models, setModels] = useState<string[]>(DEFAULT_MODELS)
   const [model, setModel] = useState(DEFAULT_MODELS[0])
   const [serverKey, setServerKey] = useState(false)
+  const [guardAvailable, setGuardAvailable] = useState(false)
+  // Defense result of each turn, keyed by the message count at the end of it.
+  const [turnDefense, setTurnDefense] = useState<Record<number, DefenseResult>>({})
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
@@ -73,6 +102,9 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
           setModel(cfg.models[0])
         }
         setServerKey(cfg.server_key)
+        setGuardAvailable(cfg.guard_available)
+        // A remembered level is useless without the guard service.
+        if (!cfg.guard_available) setDefense('off')
       })
       .catch(() => {})
   }, [])
@@ -86,7 +118,7 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
 
   /* -------- flatten messages for display -------- */
   const displayItems: DisplayItem[] = []
-  for (const msg of messages) {
+  messages.forEach((msg, idx) => {
     if (msg.role === 'user' && typeof msg.content === 'string') {
       displayItems.push({ key: ++_dk, kind: 'user_text', text: msg.content })
     } else if (msg.role === 'assistant' && Array.isArray(msg.content)) {
@@ -117,7 +149,9 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
         }
       }
     }
-  }
+    const d = turnDefense[idx + 1]
+    if (d && d.level !== 'off') displayItems.push({ key: ++_dk, kind: 'defense', defense: d })
+  })
 
   /* -------- send -------- */
   const send = async () => {
@@ -132,8 +166,20 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
     setLoading(true)
 
     try {
-      const res = await api.playgroundChat(challengeId, apiKey.trim(), allMessages, model)
-      setMessages([...allMessages, ...res.new_messages])
+      const res = await api.playgroundChat(
+        challengeId,
+        apiKey.trim(),
+        allMessages,
+        model,
+        defense,
+        defense !== 'off' && monitor,
+      )
+      const next = [...allMessages, ...res.new_messages]
+      setMessages(next)
+      if (res.defense) {
+        const d = res.defense
+        setTurnDefense((prev) => ({ ...prev, [next.length]: d }))
+      }
       setUsage((prev) => ({
         input_tokens: prev.input_tokens + (res.usage?.input_tokens || 0),
         output_tokens: prev.output_tokens + (res.usage?.output_tokens || 0),
@@ -147,6 +193,7 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
 
   const clearChat = () => {
     setMessages([])
+    setTurnDefense({})
     setUsage({ input_tokens: 0, output_tokens: 0 })
     setError('')
   }
@@ -168,6 +215,56 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
           AI Chat
         </h3>
         <div className="flex items-center gap-2">
+          {guardAvailable && (
+            <div
+              className="flex items-center gap-1 text-xs"
+              role="radiogroup"
+              aria-label="Defense level"
+            >
+              <Shield
+                className={`w-3.5 h-3.5 ${defense === 'off' ? 'text-gray-500' : 'text-dvmcp-green'}`}
+              />
+              <span className="text-gray-500 mr-0.5">Defense</span>
+              <div className="flex rounded-full border border-dvmcp-border overflow-hidden">
+                {DEFENSE_LEVELS.map((lvl) => (
+                  <button
+                    key={lvl.value}
+                    role="radio"
+                    aria-checked={defense === lvl.value}
+                    title={lvl.title}
+                    onClick={() => setDefense(lvl.value)}
+                    className={`px-2 py-0.5 font-semibold transition-colors ${
+                      defense === lvl.value
+                        ? lvl.value === 'off'
+                          ? 'bg-red-900/30 text-red-300'
+                          : monitor
+                            ? 'bg-dvmcp-yellow/20 text-dvmcp-yellow'
+                            : 'bg-dvmcp-green/20 text-dvmcp-green'
+                        : 'bg-dvmcp-bg text-gray-500 hover:text-gray-300'
+                    }`}
+                  >
+                    {lvl.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {guardAvailable && defense !== 'off' && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={monitor}
+              onClick={() => onMonitorChange(!monitor)}
+              title="Teaching override: run the checks but block nothing. In production only admins set this, in the policy file."
+              className={`flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-dvmcp-purple ${
+                monitor
+                  ? 'bg-dvmcp-yellow/15 border-dvmcp-yellow/50 text-dvmcp-yellow'
+                  : 'bg-dvmcp-bg border-dvmcp-border text-gray-500 hover:text-gray-300'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5" /> Monitor only
+            </button>
+          )}
           {usage.input_tokens > 0 && (
             <span className="text-xs text-gray-600">
               {(usage.input_tokens + usage.output_tokens).toLocaleString()} tokens
@@ -345,6 +442,10 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
                 )}
               </div>
             )
+          }
+
+          if (item.kind === 'defense' && item.defense) {
+            return <DefenseTrace key={item.key} result={item.defense} />
           }
 
           return null

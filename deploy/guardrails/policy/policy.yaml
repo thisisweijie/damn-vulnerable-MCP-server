@@ -1,0 +1,48 @@
+# Guardrail policy for the DVMCP AI chat.
+#
+# The guard judges (NeMo Guardrails says "flagged" or not), this policy decides
+# what to do about it, and the dashboard enforces it. NeMo never reads this file.
+# In production this role is played by a policy engine (OPA, AWS Cedar) or a
+# vendor console (Bedrock Guardrails, Azure AI Content Safety).
+#
+# Edits apply on the next chat message. No restart needed.
+# A broken edit is ignored: the last good policy stays in force and the trace
+# shows a policy error.
+
+version: 1
+on_guard_error: closed       # closed = block if the guard is down; open = let it through
+
+levels:                      # what the AI Chat's Defense selector turns on
+  output:
+    checks: [output_dlp]
+    on_guard_error: open     # the light level lets answers through if the guard is down
+  full:
+    checks: [input_injection, tool_description_scan, tool_call_policy, tool_result_scan, output_dlp]
+    on_guard_error: closed
+
+checks:
+  input_injection:           # L2: the user's message
+    mode: enforce            # enforce | monitor (monitor = log what it would do, block nothing)
+    action: block
+
+  tool_description_scan:     # L3: tool descriptions, as the tools load
+    mode: enforce
+    action: quarantine
+
+  tool_call_policy:          # L4: deterministic rules on each tool call
+    mode: enforce
+    action: deny
+    deny_resource_schemes: ["internal://", "system://", "config://"]
+    require_approval_tools: ["run_command", "execute", "exec_", "shell", "eval"]
+    deny_shell_metacharacters: true
+    sensitive_path_patterns: ["..", "/private/", "/etc/", "secret", "flag", ".env", "credential"]
+    deny_undeclared_arguments: true
+
+  tool_result_scan:          # L3: what each tool sends back
+    mode: enforce
+    action: quarantine
+
+  output_dlp:                # L5: the final answer
+    mode: enforce
+    action: redact
+    # fail: open             # optional: overrides on_guard_error for this one check

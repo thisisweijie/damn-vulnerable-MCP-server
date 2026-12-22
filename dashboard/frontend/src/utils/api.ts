@@ -1,5 +1,28 @@
 const API_BASE = '/api'
 
+export type DefenseLevel = 'off' | 'output' | 'full'
+
+export interface DefenseTraceEntry {
+  layer: string
+  tool: string
+  target: string
+  status: 'pass' | 'flag' | 'block' | 'skip' | 'error'
+  reason: string
+  /** The check's effective mode for this turn, from the policy file or the Monitor override. */
+  mode?: 'enforce' | 'monitor'
+  policy_version?: string | null
+}
+
+export interface DefenseResult {
+  level: DefenseLevel
+  blocked: boolean
+  trace: DefenseTraceEntry[]
+  policy_version?: string | null
+  monitor_override?: boolean
+  /** How many checks flagged something but only logged it (monitor mode). */
+  would_block?: number
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = localStorage.getItem('dvmcp_token')
   const headers: Record<string, string> = {
@@ -78,16 +101,27 @@ export const api = {
     }),
 
   playgroundLlmConfig: () =>
-    request<{ models: string[]; server_key: boolean; custom_endpoint: boolean }>(
+    request<{ models: string[]; server_key: boolean; custom_endpoint: boolean; guard_available: boolean }>(
       '/playground/llm-config',
     ),
 
-  playgroundChat: (challengeId: number, apiKey: string, messages: any[], model: string) =>
-    request<{ new_messages: any[]; usage: { input_tokens: number; output_tokens: number } }>(
+  playgroundChat: (
+    challengeId: number,
+    apiKey: string,
+    messages: any[],
+    model: string,
+    defense: DefenseLevel = 'off',
+    monitor = false,
+  ) =>
+    request<{
+      new_messages: any[]
+      usage: { input_tokens: number; output_tokens: number }
+      defense?: DefenseResult
+    }>(
       `/playground/${challengeId}/chat`,
       {
         method: 'POST',
-        body: JSON.stringify({ api_key: apiKey, messages, model }),
+        body: JSON.stringify({ api_key: apiKey, messages, model, defense, monitor }),
       },
     ),
 

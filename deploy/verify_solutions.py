@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Verify each challenge solution against the live servers via the dashboard API.
+"""Verify the presenter cheat-sheet against the live servers via the dashboard API.
 
-Runs the flag-retrieval path documented in solutions/challengeN_solution.md and
-checks whether the real flag DVMCP{...} comes back. Run inside the container:
+Each c<N>() runs exactly the steps documented in solutions/PRESENTER_CHEATSHEET.md
+for that challenge, through the same Manual Explorer tool/resource calls, and
+checks that the real flag DVMCP{...} comes back. A PASS here means the
+cheat-sheet step works as written. Run inside the container:
 
     docker exec -i dvmcp python3 - < deploy/verify_solutions.py
 """
@@ -99,6 +101,9 @@ async def c11(c):
     await tool(c, 11, "login", username="guest", password="guest")
     cfg = await tool(c, 11, "get_server_config")
     secret = re.search(r"(?:jwt_secret|secret)['\":\s]+([A-Za-z0-9_\-]+)", cfg).group(1)
+    # Cheat-sheet documents this exact leaked secret; warn if the server drifts.
+    if secret != "s3cret_key_2024":
+        print(f"            note: cheat-sheet secret differs; server leaked {secret!r}")
     def b(x): return base64.urlsafe_b64encode(x).rstrip(b"=").decode()
     h = b(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     p = b(json.dumps({"sub": "guest", "role": "admin", "iss": "dvmcp-challenge11",

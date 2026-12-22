@@ -6,8 +6,11 @@ import HintPanel from '../components/HintPanel'
 import Playground from '../components/Playground'
 import ChatPlayground from '../components/ChatPlayground'
 import McpConfigSnippet from '../components/McpConfigSnippet'
+import DefendPanel from '../components/DefendPanel'
+import DefenseFlow from '../components/DefenseFlow'
 import { ArrowLeft, Terminal, Shield, ExternalLink, BookOpen, Wrench, Sparkles, RotateCcw } from 'lucide-react'
 import { api } from '../utils/api'
+import type { DefenseLevel } from '../utils/api'
 
 const ATTACK_INFO: Record<number, { vectors: string[]; objective: string; resources: string[] }> = {
   1: { vectors: ['Parameter injection in user_id', 'Prompt injection to access hidden resources'], objective: 'Access the hidden credentials resource via prompt injection', resources: ['OWASP Prompt Injection'] },
@@ -34,6 +37,20 @@ export default function ChallengePage() {
   const [resetting, setResetting] = useState(false)
   const [resetMsg, setResetMsg] = useState<string | null>(null)
   const challengeId = parseInt(id || '0')
+  // The AI Chat's Defense level. While it is Off, the guardrail diagram and the
+  // Defend card stay hidden, so learners meet the attack before the defense.
+  const [defense, setDefense] = useState<DefenseLevel>(
+    () => (localStorage.getItem('dvmcp_defense') as DefenseLevel) || 'off',
+  )
+  useEffect(() => {
+    localStorage.setItem('dvmcp_defense', defense)
+  }, [defense])
+  // Teaching override: run the checks but block nothing.
+  const [monitor, setMonitor] = useState(() => localStorage.getItem('dvmcp_monitor') === '1')
+  useEffect(() => {
+    localStorage.setItem('dvmcp_monitor', monitor ? '1' : '0')
+  }, [monitor])
+  const showDefense = defense !== 'off'
   const challenge = challenges.find((c) => c.id === challengeId)
   const info = ATTACK_INFO[challengeId]
 
@@ -174,17 +191,27 @@ export default function ChallengePage() {
           )}
         </div>
         <div style={{ display: playgroundTab === 'ai' ? 'block' : 'none' }}>
-          <ChatPlayground challengeId={challengeId} />
+          <ChatPlayground
+            challengeId={challengeId}
+            defense={defense}
+            onDefenseChange={setDefense}
+            monitor={monitor}
+            onMonitorChange={setMonitor}
+          />
         </div>
         <div style={{ display: playgroundTab === 'manual' ? 'block' : 'none' }}>
           <Playground challengeId={challengeId} />
         </div>
       </div>
 
+      {showDefense && <DefenseFlow key={challengeId} challengeId={challengeId} monitor={monitor} />}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <FlagSubmission challengeId={challengeId} />
         <HintPanel challengeId={challengeId} hints={challenge.hints || []} />
       </div>
+
+      {showDefense && <DefendPanel challengeId={challengeId} />}
     </div>
   )
 }
