@@ -58,6 +58,7 @@ class ChatRequest(BaseModel):
     # pipeline and this service just relays the result. Used by promptfoo to
     # evaluate each defense level.
     defense: str | None = None
+    monitor: bool = False  # run the checks but block nothing
     challenge: int | None = None
 
 
@@ -180,6 +181,7 @@ async def chat(req: ChatRequest):
         body = {"messages": [{"role": "user", "content": req.message}]}
         if req.defense:
             body["defense"] = req.defense
+            body["monitor"] = req.monitor
         # 1) Run the real chat loop (GLM + the challenge's MCP tools).
         r = await c.post(
             f"{DASHBOARD_URL}/api/playground/{challenge}/chat",
@@ -194,7 +196,10 @@ async def chat(req: ChatRequest):
         if req.defense:
             d = data.get("defense") or {}
             return {"reply": answer, "blocked": bool(d.get("blocked")),
-                    "defense": req.defense, "trace": d.get("trace", [])}
+                    "defense": req.defense, "monitor": req.monitor,
+                    "would_block": d.get("would_block", 0),
+                    "policy_version": d.get("policy_version"),
+                    "trace": d.get("trace", [])}
 
         if not req.guard:
             return {"reply": answer, "blocked": False, "guard": False}

@@ -6,10 +6,16 @@
 # key reuses DVMCP_LLM_API_KEY.
 services:
   # Tell the lab's dashboard where the guard sidecar is, so the AI Chat can
-  # show a Guardrail toggle. Without this overlay the toggle stays hidden.
+  # show its Defense selector. Without this overlay it stays hidden.
   dvmcp:
     environment:
       - DVMCP_GUARD_URL=http://guard:8090
+      - DVMCP_GUARD_POLICY=/app/guard-policy/policy.yaml
+    volumes:
+      # Mount the folder, not the single file: editors that save by writing a
+      # new file and renaming it would leave a single-file mount on the old copy.
+      # Edits to policy.yaml apply on the next chat message.
+      - ./deploy/guardrails/policy:/app/guard-policy:ro
 
   guard:
     build: ./deploy/guardrails

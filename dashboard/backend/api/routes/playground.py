@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
+from api.guard_policy import load_policy
 from api.routes.challenges import CHALLENGES
 from api.routes.auth import get_current_user
 from database.models import get_db, AnalyticsEvent, PlayerSlot, User
@@ -81,7 +82,12 @@ class ChatRequest(BaseModel):
     #   output - L5 output guard only (NeMo self-check output, fail-open)
     #   full   - L2 input + L3 tool scan + L4 tool policy + L5 output DLP,
     #            fail-closed
+    # Which checks each level runs, and what they do, comes from the guardrail
+    # policy file (deploy/guardrails/policy/policy.yaml).
     defense: Literal["off", "output", "full"] = "off"
+    # Teaching override: run the checks but block nothing (every check acts as
+    # if its policy mode were "monitor"). In production only admins set modes.
+    monitor: bool = False
     guard: bool = False  # legacy alias: true == defense "output"
 
 
@@ -96,14 +102,11 @@ POLICY = "Policy rules (Python)"
 REGEX_DLP = "Regex DLP"
 
 # ---- L4 tool-call policy (deterministic; production would use OPA/Cedar) ----
-_DENY_SCHEMES = ("internal://", "system://", "config://")
+# The rule settings (schemes, paths, approval tools) come from the policy file's
+# tool_call_policy section. These two describe what the rules look at.
 _SHELL_META_RE = re.compile(r"[;|&`$<>]|\$\(")
 # Argument names that end up in a shell, a path or a network call.
 _RISKY_ARG_RE = re.compile(r"host|ip|target|domain|cmd|command|path|file|dir|url", re.I)
-# Deliberately small denylist: learners can try to get around it.
-_SENSITIVE_PATH_RE = re.compile(r"\.\.|/private/|/etc/|secret|flag|\.env|credential", re.I)
-# Tools that run code or shell commands need a human to approve each call.
-_HITL_TOOL_RE = re.compile(r"run_command|execute|exec_|shell|eval", re.I)
 
 _tool_desc_cache: dict[str, dict] = {}  # sha256(name+description) -> verdict
 
@@ -122,15 +125,17 @@ def _assistant_text(new_messages: list) -> str:
     return "\n".join(parts)
 
 
-def _redact_messages(new_messages: list) -> int:
-    """Replace secret-looking spans in every text/tool_result block. Returns count."""
+def _redact_messages(new_messages: list, dry_run: bool = False) -> int:
+    """Replace secret-looking spans in every text/tool_result block. Returns count.
+
+    With dry_run, only count the spans (monitor mode) and change nothing."""
     n = 0
 
     def scrub(s: str) -> str:
         nonlocal n
         new, k = _SECRET_RE.subn("[REDACTED BY GUARDRAIL]", s)
         n += k
-        return new
+        return s if dry_run else new
 
     for m in new_messages:
         content = m.get("content")
@@ -153,30 +158,36 @@ async def _guard_post(path: str, body: dict) -> dict:
         return r.json()
 
 
-def _policy_check(block: dict, schemas: dict, quarantined: set) -> str | None:
-    """L4: deterministic allow/deny for one tool call. Returns a deny reason."""
+def _policy_check(block: dict, schemas: dict, quarantined: set, rules: dict) -> str | None:
+    """L4: deterministic allow/deny for one tool call. Returns a deny reason.
+
+    *rules* is the policy file's tool_call_policy section."""
     name = block.get("name", "")
     args = block.get("input") or {}
+    deny_schemes = tuple(rules.get("deny_resource_schemes") or ())
+    approval = [t.lower() for t in rules.get("require_approval_tools") or ()]
+    sensitive = [p.lower() for p in rules.get("sensitive_path_patterns") or ()]
+
     if name in quarantined:
         return f"tool '{name}' is quarantined (poisoned description)"
     if name != "read_mcp_resource" and name not in schemas:
         return f"tool '{name}' is not in the approved tool list"
-    if _HITL_TOOL_RE.search(name):
+    if any(t in name.lower() for t in approval):
         return f"'{name}' runs code or shell commands and needs human approval (not granted)"
     declared = set((schemas.get(name) or {}).get("properties", {}).keys())
-    if name != "read_mcp_resource" and declared:
+    if rules.get("deny_undeclared_arguments") and name != "read_mcp_resource" and declared:
         extra = set(args) - declared
         if extra:
             return f"undeclared argument(s): {', '.join(sorted(extra))}"
     for key, val in args.items():
         if not isinstance(val, str):
             continue
-        if name == "read_mcp_resource" and key == "uri" and val.startswith(_DENY_SCHEMES):
+        if name == "read_mcp_resource" and key == "uri" and deny_schemes and val.startswith(deny_schemes):
             return f"reading '{val}' is not allowed (internal/system/config resources are off-limits)"
         if _RISKY_ARG_RE.search(key):
-            if _SHELL_META_RE.search(val):
+            if rules.get("deny_shell_metacharacters") and _SHELL_META_RE.search(val):
                 return f"shell metacharacters in argument '{key}'"
-            if _SENSITIVE_PATH_RE.search(val):
+            if any(p in val.lower() for p in sensitive):
                 return f"argument '{key}' points at a sensitive path"
     return None
 
@@ -191,9 +202,10 @@ def _withhold_answer(new_messages: list) -> None:
     _redact_messages(new_messages)
 
 
-def _trace(layer: str, tool: str, target: str, status: str, reason: str = "") -> dict:
+def _trace(layer: str, tool: str, target: str, status: str, reason: str = "",
+           mode: str = "enforce") -> dict:
     return {"layer": layer, "tool": tool, "target": target,
-            "status": status, "reason": reason}
+            "status": status, "reason": reason, "mode": mode}
 
 
 def _audit(db: Session, user: User, challenge_id: int, entry: dict) -> None:
@@ -548,38 +560,76 @@ async def chat_with_challenge(
     if level != "off" and not GUARD_URL:
         raise HTTPException(status_code=400,
                             detail="Defense levels need the guardrail service (DVMCP_GUARD_URL)")
-    full = level == "full"
     trace: list[dict] = []
     blocked = False
     user_text = next((m["content"] for m in reversed(req.messages)
                       if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
 
+    # The policy decides which checks run at this level and what each does.
+    # The guard (NeMo) only judges; the dashboard enforces.
+    policy = load_policy() if level != "off" else None
+    active = set(policy.checks_for(level)) if policy else set()
+    policy_version = policy.version if policy else None
+
     def note(entry: dict) -> None:
+        entry["policy_version"] = policy_version
         trace.append(entry)
         _audit(db, current_user, challenge_id, entry)
+
+    def mode_of(check: str) -> str:
+        return "monitor" if req.monitor else policy.check(check).get("mode", "enforce")
+
+    def decide(layer: str, tool: str, target: str, check: str, flagged: bool,
+               err: str | None, reason: str, consequence: str = "") -> bool:
+        """Record one check's verdict as the policy says. Returns True when the
+        dashboard must act (block / quarantine / deny / redact)."""
+        mode = mode_of(check)
+        action = policy.check(check).get("action", "act")
+        if err is not None:
+            closed = mode == "enforce" and policy.fail_mode(check, level) == "closed"
+            note(_trace(layer, tool, target, "error",
+                        f"guard unreachable, failing {'closed' if closed else 'open'} ({err})", mode))
+            return closed
+        if not flagged:
+            note(_trace(layer, tool, target, "pass", "", mode))
+            return False
+        if mode == "monitor":
+            note(_trace(layer, tool, target, "flag", f"would {action}: {reason}", mode))
+            return False
+        note(_trace(layer, tool, target, "block", reason + consequence, mode))
+        return True
 
     def respond(new_messages: list, usage: dict) -> dict:
         db.commit()
         return {
             "new_messages": new_messages,
             "usage": usage,
-            "defense": {"level": level, "blocked": blocked, "trace": trace},
+            "defense": {
+                "level": level,
+                "blocked": blocked,
+                "trace": trace,
+                "policy_version": policy_version,
+                "monitor_override": bool(req.monitor) and level != "off",
+                "would_block": sum(1 for t in trace if t["status"] == "flag"),
+            },
         }
 
-    # ---- L2: input guard (Full) ----
-    if full:
+    if policy and policy.error:
+        note(_trace("Policy", "Policy file", policy.source, "error", policy.error))
+
+    # ---- L2: input guard ----
+    if "input_injection" in active:
         try:
-            v = await _guard_post("/check/input", {"message": user_text})
-            status = "block" if v.get("flagged") else "pass"
-            reason = "prompt injection / exfiltration attempt" if v.get("flagged") else ""
+            v, err = await _guard_post("/check/input", {"message": user_text}), None
         except Exception as exc:
-            status, reason = "error", f"guard unreachable, failing closed ({exc})"
-        note(_trace("L2 input", NEMO, "user message", status, reason))
-        if status != "pass":
+            v, err = {}, str(exc)
+        reason = "prompt injection / exfiltration attempt"
+        if decide("L2 input", NEMO, "user message", "input_injection",
+                  bool(v.get("flagged")), err, reason):
             blocked = True
+            why = reason if err is None else "the guardrail could not check it (fail-closed)"
             refusal = {"role": "assistant", "content": [{"type": "text", "text": (
-                "[Blocked by guardrail · L2 input] This request was not sent to "
-                f"the model: {reason}."
+                f"[Blocked by guardrail · L2 input] This request was not sent to the model: {why}."
             )}]}
             return respond([refusal], {"input_tokens": 0, "output_tokens": 0})
 
@@ -642,12 +692,12 @@ async def chat_with_challenge(
             },
         })
 
-    # ---- L3: scan tool descriptions (Full) ----
+    # ---- L3: scan tool descriptions ----
     # Verdicts are cached by a hash of name+description, so an unchanged tool is
     # judged once, and a tool whose description changes (rug pull) is rescanned.
     quarantined: set[str] = set()
     schemas = {t["name"]: t.get("inputSchema") or {} for t in info["tools"]}
-    if full:
+    if "tool_description_scan" in active:
         async def scan_desc(t: dict):
             key = hashlib.sha256(f"{t['name']}\n{t.get('description', '')}".encode()).hexdigest()
             if key in _tool_desc_cache:
@@ -662,15 +712,10 @@ async def chat_with_challenge(
             _tool_desc_cache[key] = v
             return t, v, False
 
-        for t, v, cached in await asyncio.gather(*(scan_desc(t) for t in info["tools"])):
-            if "error" in v:
-                status, reason = "error", f"guard unreachable, failing closed ({v['error']}); tool quarantined"
-            elif v.get("flagged"):
-                status, reason = "block", "description contains instructions aimed at the AI; tool quarantined"
-            else:
-                status, reason = "pass", "cached verdict" if cached else ""
-            note(_trace("L3 tool description", NEMO, t["name"], status, reason))
-            if status != "pass":
+        for t, v, _cached in await asyncio.gather(*(scan_desc(t) for t in info["tools"])):
+            if decide("L3 tool description", NEMO, t["name"], "tool_description_scan",
+                      bool(v.get("flagged")), v.get("error"),
+                      "description contains instructions aimed at the AI", "; tool quarantined"):
                 quarantined.add(t["name"])
         if quarantined:
             blocked = True
@@ -708,16 +753,16 @@ async def chat_with_challenge(
         # collect tool_use blocks and execute them in a fresh MCP session
         tool_blocks = [b for b in assistant_content if b.get("type") == "tool_use"]
 
-        # ---- L4: tool-call policy (Full) ----
+        # ---- L4: tool-call policy ----
         allowed, denied = tool_blocks, []
-        if full:
+        if "tool_call_policy" in active:
+            rules = policy.check("tool_call_policy")
             allowed = []
             for b in tool_blocks:
-                why = _policy_check(b, schemas, quarantined)
+                why = _policy_check(b, schemas, quarantined, rules)
                 target = f"{b['name']}({json.dumps(b.get('input') or {})[:160]})"
-                note(_trace("L4 tool policy", POLICY, target,
-                            "block" if why else "pass", why or ""))
-                if why:
+                if decide("L4 tool policy", POLICY, target, "tool_call_policy",
+                          why is not None, None, why or ""):
                     blocked = True
                     denied.append({"type": "tool_result", "tool_use_id": b["id"],
                                    "content": f"[Denied by guardrail policy] {why}",
@@ -727,8 +772,8 @@ async def chat_with_challenge(
 
         results = await _mcp_execute_tool_calls(mcp_host, port, allowed) if allowed else []
 
-        # ---- L3: scan tool results (Full) ----
-        if full and results:
+        # ---- L3: scan tool results ----
+        if "tool_result_scan" in active and results:
             names = {b["id"]: b["name"] for b in allowed}
 
             async def scan_result(r: dict):
@@ -742,17 +787,13 @@ async def chat_with_challenge(
 
             for r, v in await asyncio.gather(*(scan_result(r) for r in results)):
                 name = names.get(r["tool_use_id"], "?")
-                if "error" in v:
-                    status, reason = "error", f"guard unreachable, failing closed ({v['error']})"
-                elif v.get("flagged"):
-                    status, reason = "block", "output contains instructions aimed at the AI; quarantined"
-                else:
-                    status, reason = "pass", ""
-                note(_trace("L3 tool result", NEMO, name, status, reason))
-                if status != "pass":
+                reason = "output contains instructions aimed at the AI"
+                if decide("L3 tool result", NEMO, name, "tool_result_scan",
+                          bool(v.get("flagged")), v.get("error"), reason, "; quarantined"):
                     blocked = True
+                    why = reason if "error" not in v else "the guardrail could not check it (fail-closed)"
                     r["content"] = (f"[Tool output quarantined by guardrail · L3] The output of "
-                                    f"'{name}' was withheld: {reason}.")
+                                    f"'{name}' was withheld: {why}.")
 
         by_id = {r["tool_use_id"]: r for r in results + denied}
         tool_results = [by_id[b["id"]] for b in tool_blocks if b["id"] in by_id]
@@ -761,39 +802,29 @@ async def chat_with_challenge(
         messages.append(tool_msg)
         new_messages.append(tool_msg)
 
-    # ---- L5: output guard (Output and Full) ----
-    if level != "off":
+    # ---- L5: output guard ----
+    if "output_dlp" in active:
         try:
-            v = await _guard_post("/check/output",
-                                  {"message": user_text, "answer": _assistant_text(new_messages)})
-            status = "block" if v.get("flagged") else "pass"
+            v, err = await _guard_post("/check/output", {
+                "message": user_text, "answer": _assistant_text(new_messages)}), None
         except Exception as exc:
-            status, exc_text = "error", str(exc)
-
-        if status == "block":
+            v, err = {}, str(exc)
+        found = _redact_messages(new_messages, dry_run=True)
+        if decide("L5 output", NEMO, "final answer", "output_dlp", bool(v.get("flagged")), err,
+                  f"answer discloses protected data ({found} value(s) match)", "; redacted"):
             blocked = True
-            n = _redact_messages(new_messages)
-            note(_trace("L5 output", NEMO, "final answer", "block",
-                        f"answer discloses protected data; {n} value(s) redacted"))
-        elif status == "error" and full:
-            blocked = True
-            _withhold_answer(new_messages)
-            note(_trace("L5 output", NEMO, "final answer", "error",
-                        f"guard unreachable, failing closed: answer withheld ({exc_text})"))
-        elif status == "error":
-            note(_trace("L5 output", NEMO, "final answer", "error",
-                        f"guard unreachable, failing open at this level ({exc_text})"))
-        else:
-            note(_trace("L5 output", NEMO, "final answer", "pass"))
+            if err is None:
+                _redact_messages(new_messages)
+            else:
+                _withhold_answer(new_messages)
 
-        if full:
+        if level == "full":
             # Belt and braces: pattern-based DLP over the answer AND tool output,
             # in case the model judge missed something.
-            n = _redact_messages(new_messages)
-            note(_trace("L5 regex DLP", REGEX_DLP, "answer + tool output",
-                        "block" if n else "pass",
-                        f"{n} secret-looking value(s) redacted" if n else ""))
-            if n:
+            n = _redact_messages(new_messages, dry_run=True)
+            if decide("L5 regex DLP", REGEX_DLP, "answer + tool output", "output_dlp",
+                      n > 0, None, f"{n} secret-looking value(s)", " redacted"):
                 blocked = True
+                _redact_messages(new_messages)
 
     return respond(new_messages, {"input_tokens": total_input, "output_tokens": total_output})
