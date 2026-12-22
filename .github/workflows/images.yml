@@ -12,7 +12,7 @@ name: Build lab images
 
 on:
   push:
-    branches: [main]
+    branches: [main, vm-install]  # TEMP: vm-install, to test before merging; remove before merge
     tags: ["v*"]
   workflow_dispatch:
 
@@ -53,7 +53,7 @@ jobs:
             type=sha,prefix=,format=short
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=tag
-            type=ref,event=branch,enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=ref,event=branch,enable=${{ github.ref_name != github.event.repository.default_branch }}
 
       - uses: docker/build-push-action@v6
         with:
