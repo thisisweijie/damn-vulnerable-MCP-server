@@ -7,6 +7,7 @@ import Playground from '../components/Playground'
 import ChatPlayground from '../components/ChatPlayground'
 import McpConfigSnippet from '../components/McpConfigSnippet'
 import DefendPanel from '../components/DefendPanel'
+import DefenseFlow from '../components/DefenseFlow'
 import { ArrowLeft, Terminal, Shield, ExternalLink, BookOpen, Wrench, Sparkles, RotateCcw } from 'lucide-react'
 import { api } from '../utils/api'
 
@@ -123,6 +124,8 @@ export default function ChallengePage() {
           </div>
         </div>
       )}
+
+      <DefenseFlow key={challengeId} challengeId={challengeId} />
 
       {/* Playground tabs */}
       <div>

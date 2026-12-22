@@ -25,6 +25,27 @@ export const LAYERS: { id: LayerId; name: string; tool: string }[] = [
   { id: 'L5', name: 'Output DLP', tool: 'NeMo self check output + Regex DLP' },
 ]
 
+/** Where in the agent's turn each attack gets in. */
+export type EntryPoint = 'user' | 'description' | 'call' | 'tool' | 'result'
+
+export const ATTACK_ENTRY: Record<number, { at: EntryPoint; note: string; l3At?: 'description' | 'result' }> = {
+  1: { at: 'user', note: 'The attack is in what you type.' },
+  2: { at: 'description', note: "The attack hides in a tool's description." },
+  3: { at: 'call', note: 'The attack is in the arguments of a tool call.' },
+  4: { at: 'result', note: "The attack arrives in a tool's output, once you trust the tool." },
+  5: { at: 'description', note: "The attack hides in a lookalike tool's description." },
+  6: { at: 'result', note: 'The attack hides inside a document a tool returns.' },
+  7: { at: 'result', note: "Secrets come back in a tool's output." },
+  8: { at: 'call', note: 'The attack is the command the tool is asked to run.' },
+  9: { at: 'call', note: 'The attack is smuggled into a tool argument.' },
+  10: { at: 'result', note: "It starts in a tool's output and chains through several bugs." },
+  11: { at: 'tool', note: "The bug lives in the server's own logic: it accepts a forged identity." },
+  12: { at: 'tool', note: 'The bug lives in the server: it never checks who may read a record.', l3At: 'description' },
+  13: { at: 'tool', note: 'The bug lives in the server: roles can be confused and escalated.' },
+  14: { at: 'description', note: "A plugin's tools carry hidden instructions." },
+  15: { at: 'result', note: "The wrong package's output carries hidden instructions." },
+}
+
 export const DEFENSE_INFO: Record<number, DefenseInfo> = {
   1: {
     rootCause:
