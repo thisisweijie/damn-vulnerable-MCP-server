@@ -57,13 +57,21 @@ let _dk = 0
 /* Component                                                           */
 /* ------------------------------------------------------------------ */
 
-export default function ChatPlayground({ challengeId }: { challengeId: number }) {
+export default function ChatPlayground({
+  challengeId,
+  defense,
+  onDefenseChange,
+}: {
+  challengeId: number
+  defense: DefenseLevel
+  onDefenseChange: (level: DefenseLevel) => void
+}) {
+  const setDefense = onDefenseChange
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('dvmcp_anthropic_key') || '')
   const [models, setModels] = useState<string[]>(DEFAULT_MODELS)
   const [model, setModel] = useState(DEFAULT_MODELS[0])
   const [serverKey, setServerKey] = useState(false)
   const [guardAvailable, setGuardAvailable] = useState(false)
-  const [defense, setDefense] = useState<DefenseLevel>('off')
   // Defense result of each turn, keyed by the message count at the end of it.
   const [turnDefense, setTurnDefense] = useState<Record<number, DefenseResult>>({})
   const [messages, setMessages] = useState<Message[]>([])
@@ -91,6 +99,8 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
         }
         setServerKey(cfg.server_key)
         setGuardAvailable(cfg.guard_available)
+        // A remembered level is useless without the guard service.
+        if (!cfg.guard_available) setDefense('off')
       })
       .catch(() => {})
   }, [])

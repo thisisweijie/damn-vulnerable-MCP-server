@@ -172,6 +172,7 @@ In **AI Chat**, type the sentence and press Send. If a Defense-Off run self-refu
 
 ## Defend mode (AI Chat → Defense: Off / Output / Full)
 With the guard overlay running, the AI Chat header shows **🛡 Defense [Off | Output | Full]**.
+While it is **Off**, the guardrail content stays hidden, so the room meets the attack first. Switch to Output or Full and two things appear: the **How the guardrails see this challenge** diagram under the chat, and the **Defend** card at the bottom. The browser remembers the setting across challenges.
 
 | Level | What runs | Tool |
 |---|---|---|
