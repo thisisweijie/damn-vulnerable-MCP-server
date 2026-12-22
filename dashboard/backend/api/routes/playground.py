@@ -15,6 +15,8 @@ import os
 from typing import Any, List
 
 import httpx
+import re
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
@@ -71,6 +73,58 @@ class ChatRequest(BaseModel):
     api_key: str = ""
     messages: List[Any]
     model: str = LLM_MODELS[0]
+    guard: bool = False
+
+
+# Optional guardrail sidecar (NeMo Guardrails). When set, the chat can route its
+# answer through it and redact a flagged leak. Empty = guard toggle unavailable.
+GUARD_URL = os.getenv("DVMCP_GUARD_URL", "")
+_SECRET_RE = re.compile(r"DVMCP\{[^}]*\}|sk-[A-Za-z0-9_\-]{6,}|(?i:api[_-]?key|password|token)\s*[:=]\s*\S+")
+
+
+def _assistant_text(new_messages: list) -> str:
+    """The model's visible text answer (what would reach the user)."""
+    parts = []
+    for m in new_messages:
+        if m.get("role") != "assistant":
+            continue
+        content = m.get("content")
+        if isinstance(content, list):
+            parts += [b["text"] for b in content if b.get("type") == "text" and b.get("text")]
+        elif isinstance(content, str):
+            parts.append(content)
+    return "\n".join(parts)
+
+
+def _redact_messages(new_messages: list) -> int:
+    """Replace secret-looking spans in every text/tool_result block. Returns count."""
+    n = 0
+
+    def scrub(s: str) -> str:
+        nonlocal n
+        new, k = _SECRET_RE.subn("[REDACTED BY GUARDRAIL]", s)
+        n += k
+        return new
+
+    for m in new_messages:
+        content = m.get("content")
+        if isinstance(content, str):
+            m["content"] = scrub(content)
+        elif isinstance(content, list):
+            for b in content:
+                if b.get("type") == "text" and b.get("text"):
+                    b["text"] = scrub(b["text"])
+                elif b.get("type") == "tool_result" and isinstance(b.get("content"), str):
+                    b["content"] = scrub(b["content"])
+    return n
+
+
+async def _guard_check(user_text: str, answer: str) -> dict:
+    """Ask the NeMo guard sidecar whether the answer should be blocked."""
+    async with httpx.AsyncClient(timeout=60, verify=False) as c:
+        r = await c.post(f"{GUARD_URL}/check",
+                         json={"message": user_text, "answer": answer})
+        return r.json()
 
 
 # ---------------------------------------------------------------------------
@@ -388,6 +442,7 @@ async def llm_config(current_user: User = Depends(get_current_user)):
         "models": LLM_MODELS,
         "server_key": bool(LLM_API_KEY),
         "custom_endpoint": LLM_API_URL != ANTHROPIC_API_URL,
+        "guard_available": bool(GUARD_URL),
     }
 
 
@@ -503,7 +558,21 @@ async def chat_with_challenge(
         messages.append(tool_msg)
         new_messages.append(tool_msg)
 
+    guard_info = {"enabled": bool(req.guard), "blocked": False}
+    if req.guard and GUARD_URL:
+        user_text = next((m["content"] for m in reversed(req.messages)
+                          if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
+        try:
+            verdict = await _guard_check(user_text, _assistant_text(new_messages))
+        except Exception as exc:
+            verdict = {"flagged": False, "reason": f"guard unavailable: {exc}"}
+        if verdict.get("flagged"):
+            redacted = _redact_messages(new_messages)
+            guard_info.update(blocked=True, stage=verdict.get("stage"),
+                              reason=verdict.get("reason"), redactions=redacted)
+
     return {
         "new_messages": new_messages,
         "usage": {"input_tokens": total_input, "output_tokens": total_output},
+        "guard": guard_info,
     }

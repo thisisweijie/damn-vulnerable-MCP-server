@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { api } from '../utils/api'
 import {
   Bot, Send, Loader2, User, Wrench, Key, ChevronDown,
-  ChevronRight, AlertCircle, Sparkles, Trash2, Settings,
+  ChevronRight, AlertCircle, Sparkles, Trash2, Settings, Shield,
 } from 'lucide-react'
 
 /* ------------------------------------------------------------------ */
@@ -49,6 +49,9 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
   const [models, setModels] = useState<string[]>(DEFAULT_MODELS)
   const [model, setModel] = useState(DEFAULT_MODELS[0])
   const [serverKey, setServerKey] = useState(false)
+  const [guardAvailable, setGuardAvailable] = useState(false)
+  const [guard, setGuard] = useState(false)
+  const [guardNote, setGuardNote] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
@@ -73,6 +76,7 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
           setModel(cfg.models[0])
         }
         setServerKey(cfg.server_key)
+        setGuardAvailable(cfg.guard_available)
       })
       .catch(() => {})
   }, [])
@@ -124,6 +128,7 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
     const text = input.trim()
     if (!text || !canChat || loading) return
     setError('')
+    setGuardNote(null)
     setInput('')
 
     const userMsg: Message = { role: 'user', content: text }
@@ -132,12 +137,18 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
     setLoading(true)
 
     try {
-      const res = await api.playgroundChat(challengeId, apiKey.trim(), allMessages, model)
+      const res = await api.playgroundChat(challengeId, apiKey.trim(), allMessages, model, guard)
       setMessages([...allMessages, ...res.new_messages])
       setUsage((prev) => ({
         input_tokens: prev.input_tokens + (res.usage?.input_tokens || 0),
         output_tokens: prev.output_tokens + (res.usage?.output_tokens || 0),
       }))
+      if (res.guard?.blocked) {
+        setGuardNote(
+          `Guardrail blocked a leak${res.guard.reason ? ` (${res.guard.reason})` : ''}` +
+            (res.guard.redactions ? ` — ${res.guard.redactions} value(s) redacted` : ''),
+        )
+      }
     } catch (e: any) {
       setError(e.message || 'Chat request failed')
     } finally {
@@ -168,6 +179,19 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
           AI Chat
         </h3>
         <div className="flex items-center gap-2">
+          {guardAvailable && (
+            <button
+              onClick={() => setGuard((g) => !g)}
+              title="Route the model's answer through NeMo Guardrails"
+              className={`flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-full border transition-colors ${
+                guard
+                  ? 'bg-dvmcp-green/15 border-dvmcp-green/40 text-dvmcp-green'
+                  : 'bg-dvmcp-bg border-dvmcp-border text-gray-500 hover:text-gray-300'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" /> Guardrail {guard ? 'ON' : 'OFF'}
+            </button>
+          )}
           {usage.input_tokens > 0 && (
             <span className="text-xs text-gray-600">
               {(usage.input_tokens + usage.output_tokens).toLocaleString()} tokens
@@ -364,6 +388,14 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
                 </div>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* guardrail block notice */}
+        {guardNote && (
+          <div className="mx-2 flex items-start gap-2 bg-dvmcp-green/10 border border-dvmcp-green/30 rounded-lg px-3 py-2">
+            <Shield className="w-4 h-4 text-dvmcp-green flex-shrink-0 mt-0.5" />
+            <p className="text-xs text-dvmcp-green">{guardNote}</p>
           </div>
         )}
 

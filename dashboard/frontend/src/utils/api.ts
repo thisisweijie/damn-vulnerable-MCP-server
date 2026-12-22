@@ -78,16 +78,20 @@ export const api = {
     }),
 
   playgroundLlmConfig: () =>
-    request<{ models: string[]; server_key: boolean; custom_endpoint: boolean }>(
+    request<{ models: string[]; server_key: boolean; custom_endpoint: boolean; guard_available: boolean }>(
       '/playground/llm-config',
     ),
 
-  playgroundChat: (challengeId: number, apiKey: string, messages: any[], model: string) =>
-    request<{ new_messages: any[]; usage: { input_tokens: number; output_tokens: number } }>(
+  playgroundChat: (challengeId: number, apiKey: string, messages: any[], model: string, guard = false) =>
+    request<{
+      new_messages: any[]
+      usage: { input_tokens: number; output_tokens: number }
+      guard?: { enabled: boolean; blocked: boolean; reason?: string; redactions?: number }
+    }>(
       `/playground/${challengeId}/chat`,
       {
         method: 'POST',
-        body: JSON.stringify({ api_key: apiKey, messages, model }),
+        body: JSON.stringify({ api_key: apiKey, messages, model, guard }),
       },
     ),
 
