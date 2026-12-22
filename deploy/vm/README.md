@@ -92,7 +92,8 @@ any of them to the internet: the challenges are vulnerable on purpose.
 |---|---|
 | Update to a new build | Run the install command again, with a new `--tag` if you tagged one. Accounts, progress and `policy.yaml` are kept. |
 | Reset a learner (wipe accounts and progress) | `cd /opt/dvmcp && sudo docker compose down -v && sudo docker compose up -d` |
-| Reset the policy to the default | `sudo rm /opt/dvmcp/policy/policy.yaml`, then run the install command again |
+| Change the guardrail policy | Learners use **AI Chat → Policy** in the browser. It saves to `/opt/dvmcp/policy/policy.yaml`, which you can also edit over SSH. |
+| Reset the policy to the default | **AI Chat → Policy → Reset to default**, or `sudo rm /opt/dvmcp/policy/policy.yaml` and run the install command again |
 | Logs | `cd /opt/dvmcp && sudo docker compose logs -f` |
 | Check guardrails end to end | `curl -fsSL <raw-base>/deploy/guardrails/verify_defense.py \| sudo docker exec -i dvmcp python3 -` |
 
