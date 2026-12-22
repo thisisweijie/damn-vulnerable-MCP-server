@@ -45,6 +45,11 @@ export default function ChallengePage() {
   useEffect(() => {
     localStorage.setItem('dvmcp_defense', defense)
   }, [defense])
+  // Teaching override: run the checks but block nothing.
+  const [monitor, setMonitor] = useState(() => localStorage.getItem('dvmcp_monitor') === '1')
+  useEffect(() => {
+    localStorage.setItem('dvmcp_monitor', monitor ? '1' : '0')
+  }, [monitor])
   const showDefense = defense !== 'off'
   const challenge = challenges.find((c) => c.id === challengeId)
   const info = ATTACK_INFO[challengeId]
@@ -186,14 +191,20 @@ export default function ChallengePage() {
           )}
         </div>
         <div style={{ display: playgroundTab === 'ai' ? 'block' : 'none' }}>
-          <ChatPlayground challengeId={challengeId} defense={defense} onDefenseChange={setDefense} />
+          <ChatPlayground
+            challengeId={challengeId}
+            defense={defense}
+            onDefenseChange={setDefense}
+            monitor={monitor}
+            onMonitorChange={setMonitor}
+          />
         </div>
         <div style={{ display: playgroundTab === 'manual' ? 'block' : 'none' }}>
           <Playground challengeId={challengeId} />
         </div>
       </div>
 
-      {showDefense && <DefenseFlow key={challengeId} challengeId={challengeId} />}
+      {showDefense && <DefenseFlow key={challengeId} challengeId={challengeId} monitor={monitor} />}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <FlagSubmission challengeId={challengeId} />

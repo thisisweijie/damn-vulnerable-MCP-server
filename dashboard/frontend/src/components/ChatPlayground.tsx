@@ -3,7 +3,7 @@ import { api } from '../utils/api'
 import type { DefenseLevel, DefenseResult } from '../utils/api'
 import {
   Bot, Send, Loader2, User, Wrench, Key, ChevronDown,
-  ChevronRight, AlertCircle, Sparkles, Trash2, Settings, Shield,
+  ChevronRight, AlertCircle, Sparkles, Trash2, Settings, Shield, Eye,
 } from 'lucide-react'
 import DefenseTrace from './DefenseTrace'
 
@@ -61,10 +61,14 @@ export default function ChatPlayground({
   challengeId,
   defense,
   onDefenseChange,
+  monitor,
+  onMonitorChange,
 }: {
   challengeId: number
   defense: DefenseLevel
   onDefenseChange: (level: DefenseLevel) => void
+  monitor: boolean
+  onMonitorChange: (on: boolean) => void
 }) {
   const setDefense = onDefenseChange
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('dvmcp_anthropic_key') || '')
@@ -162,7 +166,14 @@ export default function ChatPlayground({
     setLoading(true)
 
     try {
-      const res = await api.playgroundChat(challengeId, apiKey.trim(), allMessages, model, defense)
+      const res = await api.playgroundChat(
+        challengeId,
+        apiKey.trim(),
+        allMessages,
+        model,
+        defense,
+        defense !== 'off' && monitor,
+      )
       const next = [...allMessages, ...res.new_messages]
       setMessages(next)
       if (res.defense) {
@@ -226,7 +237,9 @@ export default function ChatPlayground({
                       defense === lvl.value
                         ? lvl.value === 'off'
                           ? 'bg-red-900/30 text-red-300'
-                          : 'bg-dvmcp-green/20 text-dvmcp-green'
+                          : monitor
+                            ? 'bg-dvmcp-yellow/20 text-dvmcp-yellow'
+                            : 'bg-dvmcp-green/20 text-dvmcp-green'
                         : 'bg-dvmcp-bg text-gray-500 hover:text-gray-300'
                     }`}
                   >
@@ -235,6 +248,22 @@ export default function ChatPlayground({
                 ))}
               </div>
             </div>
+          )}
+          {guardAvailable && defense !== 'off' && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={monitor}
+              onClick={() => onMonitorChange(!monitor)}
+              title="Teaching override: run the checks but block nothing. In production only admins set this, in the policy file."
+              className={`flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-dvmcp-purple ${
+                monitor
+                  ? 'bg-dvmcp-yellow/15 border-dvmcp-yellow/50 text-dvmcp-yellow'
+                  : 'bg-dvmcp-bg border-dvmcp-border text-gray-500 hover:text-gray-300'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5" /> Monitor only
+            </button>
           )}
           {usage.input_tokens > 0 && (
             <span className="text-xs text-gray-600">

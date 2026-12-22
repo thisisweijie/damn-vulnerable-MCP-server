@@ -115,7 +115,7 @@ const COVERAGE_TEXT: Record<Coverage | 'none', string> = {
   none: 'Not the layer that matters for this challenge.',
 }
 
-export default function DefenseFlow({ challengeId }: { challengeId: number }) {
+export default function DefenseFlow({ challengeId, monitor = false }: { challengeId: number; monitor?: boolean }) {
   const info = DEFENSE_INFO[challengeId]
   const entry = ATTACK_ENTRY[challengeId]
   const entryStage = entry ? ENTRY_STAGE[entry.at] : undefined
@@ -276,6 +276,12 @@ export default function DefenseFlow({ challengeId }: { challengeId: number }) {
         </span>
         <span>Set Defense to Full in the AI Chat to watch these checks run.</span>
       </div>
+      {monitor && (
+        <p className="mt-3 text-sm text-dvmcp-yellow border-l-2 border-dvmcp-yellow pl-3">
+          Monitor only is on: these gates report what they would block, but block nothing. Teams run new
+          rules this way first, to measure false alarms before enforcing them.
+        </p>
+      )}
     </div>
   )
 }

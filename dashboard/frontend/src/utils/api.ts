@@ -8,12 +8,19 @@ export interface DefenseTraceEntry {
   target: string
   status: 'pass' | 'flag' | 'block' | 'skip' | 'error'
   reason: string
+  /** The check's effective mode for this turn, from the policy file or the Monitor override. */
+  mode?: 'enforce' | 'monitor'
+  policy_version?: string | null
 }
 
 export interface DefenseResult {
   level: DefenseLevel
   blocked: boolean
   trace: DefenseTraceEntry[]
+  policy_version?: string | null
+  monitor_override?: boolean
+  /** How many checks flagged something but only logged it (monitor mode). */
+  would_block?: number
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -104,6 +111,7 @@ export const api = {
     messages: any[],
     model: string,
     defense: DefenseLevel = 'off',
+    monitor = false,
   ) =>
     request<{
       new_messages: any[]
@@ -113,7 +121,7 @@ export const api = {
       `/playground/${challengeId}/chat`,
       {
         method: 'POST',
-        body: JSON.stringify({ api_key: apiKey, messages, model, defense }),
+        body: JSON.stringify({ api_key: apiKey, messages, model, defense, monitor }),
       },
     ),
 
