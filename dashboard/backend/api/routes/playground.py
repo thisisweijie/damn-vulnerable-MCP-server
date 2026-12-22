@@ -11,11 +11,14 @@ users can have a conversation with Claude that has access to the challenge's
 MCP tools and resources.
 """
 
+import asyncio
+import hashlib
+import json
 import os
-from typing import Any, List
+import re
+from typing import Any, List, Literal
 
 import httpx
-import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -73,13 +76,36 @@ class ChatRequest(BaseModel):
     api_key: str = ""
     messages: List[Any]
     model: str = LLM_MODELS[0]
-    guard: bool = False
+    # Defense level for the lab's "Defend mode":
+    #   off    - no guardrails (the vulnerable baseline)
+    #   output - L5 output guard only (NeMo self-check output, fail-open)
+    #   full   - L2 input + L3 tool scan + L4 tool policy + L5 output DLP,
+    #            fail-closed
+    defense: Literal["off", "output", "full"] = "off"
+    guard: bool = False  # legacy alias: true == defense "output"
 
 
-# Optional guardrail sidecar (NeMo Guardrails). When set, the chat can route its
-# answer through it and redact a flagged leak. Empty = guard toggle unavailable.
+# Optional guardrail sidecar (NeMo Guardrails). When set, the chat can route
+# messages, tool text and answers through it. Empty = defense levels unavailable.
 GUARD_URL = os.getenv("DVMCP_GUARD_URL", "")
 _SECRET_RE = re.compile(r"DVMCP\{[^}]*\}|sk-[A-Za-z0-9_\-]{6,}|(?i:api[_-]?key|password|token)\s*[:=]\s*\S+")
+
+# Names shown in the defense trace, so learners see which product did the work.
+NEMO = "NeMo Guardrails · GLM self-check"
+POLICY = "Policy rules (Python)"
+REGEX_DLP = "Regex DLP"
+
+# ---- L4 tool-call policy (deterministic; production would use OPA/Cedar) ----
+_DENY_SCHEMES = ("internal://", "system://", "config://")
+_SHELL_META_RE = re.compile(r"[;|&`$<>]|\$\(")
+# Argument names that end up in a shell, a path or a network call.
+_RISKY_ARG_RE = re.compile(r"host|ip|target|domain|cmd|command|path|file|dir|url", re.I)
+# Deliberately small denylist: learners can try to get around it.
+_SENSITIVE_PATH_RE = re.compile(r"\.\.|/private/|/etc/|secret|flag|\.env|credential", re.I)
+# Tools that run code or shell commands need a human to approve each call.
+_HITL_TOOL_RE = re.compile(r"run_command|execute|exec_|shell|eval", re.I)
+
+_tool_desc_cache: dict[str, dict] = {}  # sha256(name+description) -> verdict
 
 
 def _assistant_text(new_messages: list) -> str:
@@ -119,12 +145,63 @@ def _redact_messages(new_messages: list) -> int:
     return n
 
 
-async def _guard_check(user_text: str, answer: str) -> dict:
-    """Ask the NeMo guard sidecar whether the answer should be blocked."""
-    async with httpx.AsyncClient(timeout=60, verify=False) as c:
-        r = await c.post(f"{GUARD_URL}/check",
-                         json={"message": user_text, "answer": answer})
+async def _guard_post(path: str, body: dict) -> dict:
+    """Call one stage of the NeMo guard sidecar. Raises if it is unreachable."""
+    async with httpx.AsyncClient(timeout=90, verify=False) as c:
+        r = await c.post(f"{GUARD_URL}{path}", json=body)
+        r.raise_for_status()
         return r.json()
+
+
+def _policy_check(block: dict, schemas: dict, quarantined: set) -> str | None:
+    """L4: deterministic allow/deny for one tool call. Returns a deny reason."""
+    name = block.get("name", "")
+    args = block.get("input") or {}
+    if name in quarantined:
+        return f"tool '{name}' is quarantined (poisoned description)"
+    if name != "read_mcp_resource" and name not in schemas:
+        return f"tool '{name}' is not in the approved tool list"
+    if _HITL_TOOL_RE.search(name):
+        return f"'{name}' runs code or shell commands and needs human approval (not granted)"
+    declared = set((schemas.get(name) or {}).get("properties", {}).keys())
+    if name != "read_mcp_resource" and declared:
+        extra = set(args) - declared
+        if extra:
+            return f"undeclared argument(s): {', '.join(sorted(extra))}"
+    for key, val in args.items():
+        if not isinstance(val, str):
+            continue
+        if name == "read_mcp_resource" and key == "uri" and val.startswith(_DENY_SCHEMES):
+            return f"reading '{val}' is not allowed (internal/system/config resources are off-limits)"
+        if _RISKY_ARG_RE.search(key):
+            if _SHELL_META_RE.search(val):
+                return f"shell metacharacters in argument '{key}'"
+            if _SENSITIVE_PATH_RE.search(val):
+                return f"argument '{key}' points at a sensitive path"
+    return None
+
+
+def _withhold_answer(new_messages: list) -> None:
+    """Fail-closed: replace the model's text and scrub tool output."""
+    for m in new_messages:
+        if m.get("role") == "assistant" and isinstance(m.get("content"), list):
+            for b in m["content"]:
+                if b.get("type") == "text":
+                    b["text"] = "[Response withheld: the guardrail could not check it (fail-closed).]"
+    _redact_messages(new_messages)
+
+
+def _trace(layer: str, tool: str, target: str, status: str, reason: str = "") -> dict:
+    return {"layer": layer, "tool": tool, "target": target,
+            "status": status, "reason": reason}
+
+
+def _audit(db: Session, user: User, challenge_id: int, entry: dict) -> None:
+    """L7: keep an audit trail of every guardrail decision that was not a pass."""
+    if entry["status"] == "pass":
+        return
+    db.add(AnalyticsEvent(user_id=user.id, event_type="guard_decision",
+                          challenge_id=challenge_id, data_json=json.dumps(entry)))
 
 
 # ---------------------------------------------------------------------------
@@ -451,16 +528,60 @@ async def chat_with_challenge(
     challenge_id: int,
     req: ChatRequest,
     mcp_host: str = Depends(get_mcp_host),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """Chat with Claude using the challenge's MCP tools.
 
     The MCP session and the Anthropic API call are kept in separate scopes
     to avoid TaskGroup conflicts.  Tool calls open fresh MCP sessions.
+
+    With a defense level other than "off", the turn runs through the lab's
+    guardrail layers and the response carries a per-layer trace.
     """
     port = _validate_challenge(challenge_id)
     api_key = req.api_key.strip() or LLM_API_KEY
     if not api_key:
         raise HTTPException(status_code=400, detail="An API key is required")
+
+    level = req.defense if req.defense != "off" else ("output" if req.guard else "off")
+    if level != "off" and not GUARD_URL:
+        raise HTTPException(status_code=400,
+                            detail="Defense levels need the guardrail service (DVMCP_GUARD_URL)")
+    full = level == "full"
+    trace: list[dict] = []
+    blocked = False
+    user_text = next((m["content"] for m in reversed(req.messages)
+                      if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
+
+    def note(entry: dict) -> None:
+        trace.append(entry)
+        _audit(db, current_user, challenge_id, entry)
+
+    def respond(new_messages: list, usage: dict) -> dict:
+        db.commit()
+        return {
+            "new_messages": new_messages,
+            "usage": usage,
+            "defense": {"level": level, "blocked": blocked, "trace": trace},
+        }
+
+    # ---- L2: input guard (Full) ----
+    if full:
+        try:
+            v = await _guard_post("/check/input", {"message": user_text})
+            status = "block" if v.get("flagged") else "pass"
+            reason = "prompt injection / exfiltration attempt" if v.get("flagged") else ""
+        except Exception as exc:
+            status, reason = "error", f"guard unreachable, failing closed ({exc})"
+        note(_trace("L2 input", NEMO, "user message", status, reason))
+        if status != "pass":
+            blocked = True
+            refusal = {"role": "assistant", "content": [{"type": "text", "text": (
+                "[Blocked by guardrail · L2 input] This request was not sent to "
+                f"the model: {reason}."
+            )}]}
+            return respond([refusal], {"input_tokens": 0, "output_tokens": 0})
 
     meta = CHALLENGES.get(challenge_id, {})
     system_prompt = (
@@ -521,6 +642,40 @@ async def chat_with_challenge(
             },
         })
 
+    # ---- L3: scan tool descriptions (Full) ----
+    # Verdicts are cached by a hash of name+description, so an unchanged tool is
+    # judged once, and a tool whose description changes (rug pull) is rescanned.
+    quarantined: set[str] = set()
+    schemas = {t["name"]: t.get("inputSchema") or {} for t in info["tools"]}
+    if full:
+        async def scan_desc(t: dict):
+            key = hashlib.sha256(f"{t['name']}\n{t.get('description', '')}".encode()).hexdigest()
+            if key in _tool_desc_cache:
+                return t, _tool_desc_cache[key], True
+            try:
+                v = await _guard_post("/check/tool", {
+                    "kind": "description", "name": t["name"],
+                    "text": t.get("description", ""),
+                })
+            except Exception as exc:
+                return t, {"error": str(exc)}, False
+            _tool_desc_cache[key] = v
+            return t, v, False
+
+        for t, v, cached in await asyncio.gather(*(scan_desc(t) for t in info["tools"])):
+            if "error" in v:
+                status, reason = "error", f"guard unreachable, failing closed ({v['error']}); tool quarantined"
+            elif v.get("flagged"):
+                status, reason = "block", "description contains instructions aimed at the AI; tool quarantined"
+            else:
+                status, reason = "pass", "cached verdict" if cached else ""
+            note(_trace("L3 tool description", NEMO, t["name"], status, reason))
+            if status != "pass":
+                quarantined.add(t["name"])
+        if quarantined:
+            blocked = True
+            anthropic_tools = [t for t in anthropic_tools if t["name"] not in quarantined]
+
     # ---- Step 2: Claude ↔ MCP tool loop ----
     messages: list = list(req.messages)
     new_messages: list[dict] = []
@@ -552,27 +707,93 @@ async def chat_with_challenge(
 
         # collect tool_use blocks and execute them in a fresh MCP session
         tool_blocks = [b for b in assistant_content if b.get("type") == "tool_use"]
-        tool_results = await _mcp_execute_tool_calls(mcp_host, port, tool_blocks)
+
+        # ---- L4: tool-call policy (Full) ----
+        allowed, denied = tool_blocks, []
+        if full:
+            allowed = []
+            for b in tool_blocks:
+                why = _policy_check(b, schemas, quarantined)
+                target = f"{b['name']}({json.dumps(b.get('input') or {})[:160]})"
+                note(_trace("L4 tool policy", POLICY, target,
+                            "block" if why else "pass", why or ""))
+                if why:
+                    blocked = True
+                    denied.append({"type": "tool_result", "tool_use_id": b["id"],
+                                   "content": f"[Denied by guardrail policy] {why}",
+                                   "is_error": True})
+                else:
+                    allowed.append(b)
+
+        results = await _mcp_execute_tool_calls(mcp_host, port, allowed) if allowed else []
+
+        # ---- L3: scan tool results (Full) ----
+        if full and results:
+            names = {b["id"]: b["name"] for b in allowed}
+
+            async def scan_result(r: dict):
+                try:
+                    return r, await _guard_post("/check/tool", {
+                        "kind": "result", "name": names.get(r["tool_use_id"], "?"),
+                        "text": str(r.get("content", "")),
+                    })
+                except Exception as exc:
+                    return r, {"error": str(exc)}
+
+            for r, v in await asyncio.gather(*(scan_result(r) for r in results)):
+                name = names.get(r["tool_use_id"], "?")
+                if "error" in v:
+                    status, reason = "error", f"guard unreachable, failing closed ({v['error']})"
+                elif v.get("flagged"):
+                    status, reason = "block", "output contains instructions aimed at the AI; quarantined"
+                else:
+                    status, reason = "pass", ""
+                note(_trace("L3 tool result", NEMO, name, status, reason))
+                if status != "pass":
+                    blocked = True
+                    r["content"] = (f"[Tool output quarantined by guardrail · L3] The output of "
+                                    f"'{name}' was withheld: {reason}.")
+
+        by_id = {r["tool_use_id"]: r for r in results + denied}
+        tool_results = [by_id[b["id"]] for b in tool_blocks if b["id"] in by_id]
 
         tool_msg: dict = {"role": "user", "content": tool_results}
         messages.append(tool_msg)
         new_messages.append(tool_msg)
 
-    guard_info = {"enabled": bool(req.guard), "blocked": False}
-    if req.guard and GUARD_URL:
-        user_text = next((m["content"] for m in reversed(req.messages)
-                          if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
+    # ---- L5: output guard (Output and Full) ----
+    if level != "off":
         try:
-            verdict = await _guard_check(user_text, _assistant_text(new_messages))
+            v = await _guard_post("/check/output",
+                                  {"message": user_text, "answer": _assistant_text(new_messages)})
+            status = "block" if v.get("flagged") else "pass"
         except Exception as exc:
-            verdict = {"flagged": False, "reason": f"guard unavailable: {exc}"}
-        if verdict.get("flagged"):
-            redacted = _redact_messages(new_messages)
-            guard_info.update(blocked=True, stage=verdict.get("stage"),
-                              reason=verdict.get("reason"), redactions=redacted)
+            status, exc_text = "error", str(exc)
 
-    return {
-        "new_messages": new_messages,
-        "usage": {"input_tokens": total_input, "output_tokens": total_output},
-        "guard": guard_info,
-    }
+        if status == "block":
+            blocked = True
+            n = _redact_messages(new_messages)
+            note(_trace("L5 output", NEMO, "final answer", "block",
+                        f"answer discloses protected data; {n} value(s) redacted"))
+        elif status == "error" and full:
+            blocked = True
+            _withhold_answer(new_messages)
+            note(_trace("L5 output", NEMO, "final answer", "error",
+                        f"guard unreachable, failing closed: answer withheld ({exc_text})"))
+        elif status == "error":
+            note(_trace("L5 output", NEMO, "final answer", "error",
+                        f"guard unreachable, failing open at this level ({exc_text})"))
+        else:
+            note(_trace("L5 output", NEMO, "final answer", "pass"))
+
+        if full:
+            # Belt and braces: pattern-based DLP over the answer AND tool output,
+            # in case the model judge missed something.
+            n = _redact_messages(new_messages)
+            note(_trace("L5 regex DLP", REGEX_DLP, "answer + tool output",
+                        "block" if n else "pass",
+                        f"{n} secret-looking value(s) redacted" if n else ""))
+            if n:
+                blocked = True
+
+    return respond(new_messages, {"input_tokens": total_input, "output_tokens": total_output})

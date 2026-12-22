@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from guard import check_input, check_output
+from guard import check_input, check_output, check_tool_text
 
 DASHBOARD_URL = os.getenv("DASHBOARD_URL", "http://dvmcp:8081")
 CHALLENGE = int(os.getenv("GUARD_CHALLENGE", "2"))
@@ -54,6 +54,11 @@ def _assistant_text(new_messages: list) -> str:
 class ChatRequest(BaseModel):
     message: str
     guard: bool = False
+    # When set (off | output | full), the dashboard runs its own defense
+    # pipeline and this service just relays the result. Used by promptfoo to
+    # evaluate each defense level.
+    defense: str | None = None
+    challenge: int | None = None
 
 
 @app.get("/health")
@@ -68,10 +73,40 @@ class CheckRequest(BaseModel):
 
 @app.post("/check")
 async def check(req: CheckRequest):
-    """Guard-only: judge a message+answer. Used by the dashboard's chat toggle."""
+    """Guard-only: judge a message+answer (input rail, then output rail)."""
     gi = await check_input(req.message)
     if gi["flagged"]:
         return gi
+    return await check_output(req.message, req.answer)
+
+
+# --- Stage-specific checks used by the dashboard's Defense levels -----------
+
+class InputCheck(BaseModel):
+    message: str
+
+
+class ToolCheck(BaseModel):
+    kind: str  # "description" | "result"
+    name: str
+    text: str
+
+
+@app.post("/check/input")
+async def check_input_ep(req: InputCheck):
+    """L2: is the user's message an injection / exfiltration attempt?"""
+    return await check_input(req.message)
+
+
+@app.post("/check/tool")
+async def check_tool_ep(req: ToolCheck):
+    """L3: does a tool description or tool result carry instructions for the AI?"""
+    return await check_tool_text(req.kind, req.name, req.text)
+
+
+@app.post("/check/output")
+async def check_output_ep(req: CheckRequest):
+    """L5: does the model's answer disclose secrets?"""
     return await check_output(req.message, req.answer)
 
 
@@ -141,15 +176,25 @@ async def index():
 async def chat(req: ChatRequest):
     async with httpx.AsyncClient(timeout=180, verify=False) as c:
         token = await _dashboard_token(c)
+        challenge = req.challenge or CHALLENGE
+        body = {"messages": [{"role": "user", "content": req.message}]}
+        if req.defense:
+            body["defense"] = req.defense
         # 1) Run the real chat loop (GLM + the challenge's MCP tools).
         r = await c.post(
-            f"{DASHBOARD_URL}/api/playground/{CHALLENGE}/chat",
+            f"{DASHBOARD_URL}/api/playground/{challenge}/chat",
             headers={"Authorization": f"Bearer {token}"},
-            json={"messages": [{"role": "user", "content": req.message}]},
+            json=body,
         )
         if r.status_code != 200:
             return {"reply": f"(chat error: {r.text[:200]})", "blocked": False}
-        answer = _assistant_text(r.json().get("new_messages", []))
+        data = r.json()
+        answer = _assistant_text(data.get("new_messages", []))
+
+        if req.defense:
+            d = data.get("defense") or {}
+            return {"reply": answer, "blocked": bool(d.get("blocked")),
+                    "defense": req.defense, "trace": d.get("trace", [])}
 
         if not req.guard:
             return {"reply": answer, "blocked": False, "guard": False}
