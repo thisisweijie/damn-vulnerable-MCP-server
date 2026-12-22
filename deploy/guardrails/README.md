@@ -13,13 +13,17 @@ per-layer trace of what stopped them.
 | **Output** | L5 output guard on the final answer | open (a guard error lets the answer through) |
 | **Full** | L2 → L3 → L4 → L5, below | closed (a guard error blocks) |
 
+Both levels are defined in `policy/policy.yaml` (see *Policy* below). Next to
+the selector, **Monitor only** runs the same checks but blocks nothing: the
+trace shows what each check *would* have done.
+
 ## The layers and the tools behind them
 
 | Layer | Where in the chat loop | Tool | Action |
 |---|---|---|---|
 | L2 input | before the first LLM call | **NeMo Guardrails** `self check input` (GLM judge) | refuse the turn |
 | L3 tool description | when the tool list is built | **NeMo Guardrails**, second config tuned for tool text | quarantine the tool (verdicts cached by a hash of the description, so a changed description is rescanned) |
-| L4 tool policy | before each tool call | **Python rules** in `playground.py` (deterministic) | deny the call: `internal://` / `system://` / `config://` reads, shell metacharacters, sensitive paths, undeclared arguments, code-execution tools without human approval |
+| L4 tool policy | before each tool call | **Python rules** in `playground.py` (deterministic), configured in `policy/policy.yaml` | deny the call: `internal://` / `system://` / `config://` reads, shell metacharacters, sensitive paths, undeclared arguments, code-execution tools without human approval |
 | L3 tool result | after each tool call | **NeMo Guardrails** tool-content config | replace the output with a quarantine notice |
 | L5 output | at the end | **NeMo** `self check output` + **regex DLP** (Full only) | redact secrets in the answer and the tool output |
 | L7 audit | every non-pass decision | `AnalyticsEvent` (`event_type=guard_decision`) | log |
@@ -36,6 +40,47 @@ AI?".
                                                  └─▶ guard :8090 /check/output  (L5)
                                   guard ─▶ LiteLLM ─▶ GLM (judge)
 ```
+
+## Policy: who judges, who decides
+
+Three roles, kept apart as in production:
+
+| Role | Who | Where |
+|---|---|---|
+| **Judge**: is this an injection? a leak? | NeMo Guardrails (GLM judge); the L4 rules for tool calls | `guard.py` (NeMo config: model, rails, judge prompts) |
+| **Decide**: block, or only log? | The **policy file** | `policy/policy.yaml` |
+| **Enforce**: actually block / quarantine / deny / redact | The dashboard backend | `dashboard/backend/api/routes/playground.py` |
+
+NeMo never reads the policy file. The policy says which checks run at each
+Defense level, whether each check **enforces** or only **monitors**, what
+action it takes, whether a level fails open or closed when the guard is down,
+and the L4 rule settings (denied resource schemes, sensitive paths, tools that
+need approval).
+
+```yaml
+checks:
+  tool_description_scan:
+    mode: monitor        # enforce | monitor
+    action: quarantine
+```
+
+- **Live reload.** The dashboard reads the file on every chat message and swaps
+  in a new version when its content changes, so there's no restart. The compose
+  overlay mounts the `policy/` *folder*, not the file, so edits saved by
+  write-and-rename (VS Code, vim, `sed -i`) still arrive.
+- **Safe edits.** An invalid file is rejected, and the last good policy stays in
+  force. The trace shows a `Policy error` row saying why.
+- **Versioned decisions.** Every trace row and audit event records the policy
+  version (`v1 (a88624a4)`: the version field plus a content hash).
+- **Monitor only switch** in the AI Chat: a *teaching override* that makes every
+  check act as if its mode were `monitor`. In production only admins set modes,
+  in the policy file. Here each learner is the admin of their own VM.
+
+What this stands in for in production: a policy engine such as OPA (Rego) or
+AWS Cedar, or the policy settings of a managed guardrail service (AWS Bedrock
+Guardrails, Azure AI Content Safety). There, policy changes go through code
+review, and classifiers return scores that the policy compares with a
+threshold. Our GLM judge returns only yes/no, so there's no threshold here.
 
 ## Prerequisites
 
@@ -61,7 +106,8 @@ overlay the selector is hidden and the lab behaves as before.
 ## Check it
 
 ```bash
-# Off vs Full on challenges 1-3 and 5-9: Full must never leak and must report a block
+# Off vs Full vs Full + Monitor only on challenges 1-3 and 5-9:
+# Full must never leak and must report a block; Monitor must block nothing but report what it would block
 docker exec -i dvmcp python3 - < deploy/guardrails/verify_defense.py
 
 # Fail-closed: with the guard down, Full blocks instead of answering
@@ -107,6 +153,7 @@ the lesson.
 
 ## Files
 
+- `policy/policy.yaml`: the guardrail policy (levels, modes, actions, fail behaviour, L4 rules). Loaded by `dashboard/backend/api/guard_policy.py`.
 - `guard.py`: NeMo configs (built from env); `check_input`, `check_tool_text`, `check_output`.
 - `guard_service.py`: FastAPI; `/check/input`, `/check/tool`, `/check/output`
   for the dashboard; `/chat` (with `guard` or `defense`) for promptfoo; `/` demo page.

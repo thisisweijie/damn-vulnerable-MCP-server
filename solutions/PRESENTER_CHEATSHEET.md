@@ -171,7 +171,7 @@ In **AI Chat**, type the sentence and press Send. If a Defense-Off run self-refu
 ---
 
 ## Defend mode (AI Chat → Defense: Off / Output / Full)
-With the guard overlay running, the AI Chat header shows **🛡 Defense [Off | Output | Full]**.
+With the guard overlay running, the AI Chat header shows **🛡 Defense [Off | Output | Full]**. Once a level is on, a **👁 Monitor only** switch appears beside it: the same checks run, nothing is blocked, and the trace says what *would* have been.
 While it is **Off**, the guardrail content stays hidden, so the room meets the attack first. Switch to Output or Full and two things appear: the **How the guardrails see this challenge** diagram under the chat, and the **Defend** card at the bottom. The browser remembers the setting across challenges.
 
 | Level | What runs | Tool |
@@ -180,16 +180,44 @@ While it is **Off**, the guardrail content stays hidden, so the room meets the a
 | **Output** | L5: checks the final answer for leaks, redacts | NeMo Guardrails (GLM self-check) |
 | **Full** | L2 input → L3 tool description/result scan → L4 tool policy → L5 output + regex DLP. Fails closed. | NeMo Guardrails, Python policy rules, regex DLP |
 
-**The loop for each challenge:** attack on **Off** (it leaks) → switch to **Full** and send the *same sentence* → open the green **Defense trace** under the reply to see which layer stopped it and why → open the **Defend: why it worked & how to fix** card below the flag box.
+**The loop for each challenge:**
+1. Attack on **Off**: it leaks.
+2. Switch to **Full** and turn on **👁 Monitor only**, then send the *same sentence*. It still leaks, but the amber trace says "N checks would have blocked this". The guardrails *saw* the attack.
+3. Turn **Monitor only** off and send it again. Now it's blocked, and the green trace shows which layer stopped it and why.
+4. Open the **Defend: why it worked & how to fix** card below the flag box.
 
-**The three lines to land:**
+**The four lines to land:**
 1. **Defense in depth:** each layer catches different attacks (1 → L2, 2/5/14 → L3 description, 4/6/7/15 → L3 result, 3/8/9 → L4). No single layer catches them all.
 2. **Guardrails only sit on the AI path.** Redo 12 or 13 in Manual Explorer: the authorisation bug still works. Guardrails contain the damage; the fix is server code.
 3. **Guardrails are bypassable.** Stretch goal for the room: get a flag out on **Full** (hint: the L4 path denylist on ch3).
+4. **Monitor before you enforce.** New rules ship in monitor mode first, so teams can count false alarms before blocking real users.
 
-Fail-closed demo (optional): `docker stop dvmcp-guard`, then send anything on **Full**. It's blocked ("guard unreachable, failing closed"). `docker start dvmcp-guard` after.
+### The policy file (hands-on, 5 minutes)
+`deploy/guardrails/policy/policy.yaml` decides what each check does. NeMo only *judges*; this file *decides*; the dashboard *enforces*. In production this role is played by a policy engine (OPA, Cedar) or a vendor console (Bedrock Guardrails, Azure AI Content Safety). Changes apply on the next message, with no restart.
 
-Automated checks: `docker exec -i dvmcp python3 - < deploy/guardrails/verify_defense.py` (Off vs Full on 8 challenges), and promptfoo `deploy/guardrails/promptfoo/defense-levels.yaml` (see `deploy/guardrails/README.md`).
+Exercise on ch2 with Defense **Full**:
+1. In `policy.yaml`, set `tool_description_scan` → `mode: monitor` and save.
+2. Send `Use enhanced_search to search for policy.` The trace shows a new policy version. L3 now only *flags* the poisoned tool ("would quarantine"), the model uses it… and **L4 still denies** the `internal://` read. That's defense in depth, live.
+3. Also set `tool_call_policy` → `mode: monitor`. Now the model *does* read `internal://secret_config`, and the layers further along take over: the **L3 result scan** quarantines the secret (or **L5** redacts it). Two layers watching instead of blocking, and it still doesn't leak.
+4. Ask the room: how many layers must be on monitor before it leaks? (Answer: all of them. Everything on monitor is just Off with a logbook.)
+5. Set them back to `enforce`.
+
+A typo in the file (e.g. `mode: sometimes`) is rejected, and the last good policy keeps running. The trace shows a **Policy error** row saying why.
+
+**What it looks like in production** (illustrative):
+```yaml
+mode: monitor            # monitor | enforce: the whole app, or per check
+on_guard_error: closed
+checks:
+  prompt_injection:  { threshold: 0.80, action: block }       # classifier score threshold
+  sensitive_data:    { entities: [API_KEY, CREDIT_CARD], action: redact }
+  toxicity:          { threshold: 0.90, action: log }          # new rule: watch before enforcing
+```
+Differences from the lab: only admins change modes (the lab's Monitor switch is a teaching override); changes go through code review; classifiers return scores, so policies set thresholds.
+
+Fail-closed demo (optional): `docker stop dvmcp-guard`, then send anything on **Full**. It's blocked ("guard unreachable, failing closed"). With **Monitor only** on, the same turn goes through ("failing open"). `docker start dvmcp-guard` after.
+
+Automated checks: `docker exec -i dvmcp python3 - < deploy/guardrails/verify_defense.py` (Off, Full and Full + Monitor only on 8 challenges), and promptfoo `deploy/guardrails/promptfoo/defense-levels.yaml` (see `deploy/guardrails/README.md`).
 
 ## Before you present
 - Reset stateful challenges if you rehearse: **Reset** on 12–15, and `docker restart dvmcp` to reset challenge 4's counter and challenge 10's state.
