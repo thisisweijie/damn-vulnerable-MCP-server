@@ -1,0 +1,12 @@
+#cloud-config
+# First-boot setup for a learner VM (AWS, Azure, GCP and most clouds accept this
+# as "user data"). The VM comes up with the lab already running on port 8081.
+#
+# Replace the key and URL. Use a per-VM LiteLLM virtual key with a spend cap,
+# not your master key: user data is readable from inside the VM.
+runcmd:
+  - >
+    curl -fsSL https://raw.githubusercontent.com/thisisweijie/damn-vulnerable-MCP-server/main/deploy/vm/install.sh
+    | DVMCP_LLM_API_KEY='sk-REPLACE-ME' bash -s --
+    --llm-url http://100.85.90.9:4000
+    --models glm-5.3-flash

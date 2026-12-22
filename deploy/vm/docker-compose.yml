@@ -1,0 +1,49 @@
+# DVMCP lab for one learner VM: the lab plus the guardrails, from prebuilt images.
+# install.sh puts this file in /opt/dvmcp next to .env and policy/policy.yaml.
+# Nothing is built here; to update, run install.sh again (it pulls new images).
+#
+# Learners only need port 8081 (the dashboard). 9001-9015 are the raw MCP
+# servers (for the Manual Explorer / external clients) and 8090 is the guard demo page.
+services:
+  dvmcp:
+    image: ${DVMCP_IMAGE:?set DVMCP_IMAGE in .env}
+    container_name: dvmcp
+    ports:
+      - "8081:8081"
+      - "9001-9015:9001-9015"
+    environment:
+      - DVMCP_ENV=docker
+      - DVMCP_ROLE=all
+      - DVMCP_MCP_POOL_SIZE=0
+      - PYTHONUNBUFFERED=1
+      - DVMCP_JWT_SECRET=${DVMCP_JWT_SECRET:?set DVMCP_JWT_SECRET in .env}
+      - DVMCP_LLM_API_URL=${DVMCP_LLM_API_URL:-}
+      - DVMCP_LLM_API_KEY=${DVMCP_LLM_API_KEY:-}
+      - DVMCP_LLM_MODELS=${DVMCP_LLM_MODELS:-}
+      - DVMCP_GUARD_URL=http://guard:8090
+      - DVMCP_GUARD_POLICY=/app/guard-policy/policy.yaml
+    volumes:
+      - dvmcp-data:/app/dashboard/backend/data
+      # The folder, not the file: editors that save by rename would leave a
+      # single-file mount on the old copy. Edits apply on the next chat message.
+      - ./policy:/app/guard-policy:ro
+    restart: unless-stopped
+
+  guard:
+    image: ${GUARD_IMAGE:?set GUARD_IMAGE in .env}
+    container_name: dvmcp-guard
+    depends_on:
+      - dvmcp
+    ports:
+      - "8090:8090"
+    environment:
+      - DASHBOARD_URL=http://dvmcp:8081
+      - GUARD_CHALLENGE=${GUARD_CHALLENGE:-2}
+      - GUARD_LLM_BASE_URL=${GUARD_LLM_BASE_URL:?set GUARD_LLM_BASE_URL in .env}
+      - GUARD_LLM_MODEL=${GUARD_LLM_MODEL:-glm-5.3-flash}
+      - GUARD_LLM_KEY=${DVMCP_LLM_API_KEY:-}
+      - PYTHONUNBUFFERED=1
+    restart: unless-stopped
+
+volumes:
+  dvmcp-data:

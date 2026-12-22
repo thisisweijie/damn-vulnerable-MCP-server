@@ -28,6 +28,8 @@ docker run -p 9001-9015:9001-9015 dvmcp
 
 Each challenge is a Streamable HTTP MCP server. Challenge 1 is `http://localhost:9001/mcp`, and the rest follow through port 9015.
 
+Running a workshop? To give each learner their own VM with the lab and guardrails, using one command and prebuilt images, see [deploy/vm/README.md](deploy/vm/README.md). To host many learners on a single server, see [deploy/README.md](deploy/README.md).
+
 ## Disclaimer
 It's not stable in a Windows environment. If you don't want to use Docker then please use Linux environment.
 I recommend Docker to run the LAB and I am 100% percent sure it works well in the Docker environment

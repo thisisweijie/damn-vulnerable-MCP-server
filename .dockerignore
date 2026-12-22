@@ -1,0 +1,26 @@
+# Keep secrets and local build output out of the image. The Dockerfile does
+# `COPY . /app/`, so anything not listed here ends up in the published image.
+
+# Secrets: the LLM key lives in .env
+.env
+.env.*
+!.env.example
+
+# Version control and editor state
+.git
+.github
+.gitlab-ci.yml
+.vscode
+.idea
+
+# Built or installed locally; the image builds its own
+**/node_modules
+dashboard/frontend/dist
+**/__pycache__
+**/*.pyc
+.pytest_cache
+
+# Runtime data and logs from local runs
+dashboard/backend/data
+*.log
+deploy/guardrails/promptfoo/output*
