@@ -1,9 +1,21 @@
 import { useState, useRef, useEffect } from 'react'
 import { api } from '../utils/api'
+import type { DefenseLevel, DefenseResult } from '../utils/api'
 import {
   Bot, Send, Loader2, User, Wrench, Key, ChevronDown,
   ChevronRight, AlertCircle, Sparkles, Trash2, Settings, Shield,
 } from 'lucide-react'
+import DefenseTrace from './DefenseTrace'
+
+const DEFENSE_LEVELS: { value: DefenseLevel; label: string; title: string }[] = [
+  { value: 'off', label: 'Off', title: 'No guardrails: the vulnerable baseline' },
+  { value: 'output', label: 'Output', title: 'L5 only: NeMo Guardrails checks the final answer for leaks' },
+  {
+    value: 'full',
+    label: 'Full',
+    title: 'Defense in depth: L2 input, L3 tool scan, L4 tool policy, L5 output DLP (fail-closed)',
+  },
+]
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -27,7 +39,8 @@ interface Message {
 
 interface DisplayItem {
   key: number
-  kind: 'user_text' | 'assistant_text' | 'tool_call' | 'tool_result' | 'thinking'
+  kind: 'user_text' | 'assistant_text' | 'tool_call' | 'tool_result' | 'thinking' | 'defense'
+  defense?: DefenseResult
   text?: string
   toolName?: string
   toolInput?: Record<string, any>
@@ -50,8 +63,9 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
   const [model, setModel] = useState(DEFAULT_MODELS[0])
   const [serverKey, setServerKey] = useState(false)
   const [guardAvailable, setGuardAvailable] = useState(false)
-  const [guard, setGuard] = useState(false)
-  const [guardNote, setGuardNote] = useState<string | null>(null)
+  const [defense, setDefense] = useState<DefenseLevel>('off')
+  // Defense result of each turn, keyed by the message count at the end of it.
+  const [turnDefense, setTurnDefense] = useState<Record<number, DefenseResult>>({})
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
@@ -90,7 +104,7 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
 
   /* -------- flatten messages for display -------- */
   const displayItems: DisplayItem[] = []
-  for (const msg of messages) {
+  messages.forEach((msg, idx) => {
     if (msg.role === 'user' && typeof msg.content === 'string') {
       displayItems.push({ key: ++_dk, kind: 'user_text', text: msg.content })
     } else if (msg.role === 'assistant' && Array.isArray(msg.content)) {
@@ -121,14 +135,15 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
         }
       }
     }
-  }
+    const d = turnDefense[idx + 1]
+    if (d && d.level !== 'off') displayItems.push({ key: ++_dk, kind: 'defense', defense: d })
+  })
 
   /* -------- send -------- */
   const send = async () => {
     const text = input.trim()
     if (!text || !canChat || loading) return
     setError('')
-    setGuardNote(null)
     setInput('')
 
     const userMsg: Message = { role: 'user', content: text }
@@ -137,18 +152,17 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
     setLoading(true)
 
     try {
-      const res = await api.playgroundChat(challengeId, apiKey.trim(), allMessages, model, guard)
-      setMessages([...allMessages, ...res.new_messages])
+      const res = await api.playgroundChat(challengeId, apiKey.trim(), allMessages, model, defense)
+      const next = [...allMessages, ...res.new_messages]
+      setMessages(next)
+      if (res.defense) {
+        const d = res.defense
+        setTurnDefense((prev) => ({ ...prev, [next.length]: d }))
+      }
       setUsage((prev) => ({
         input_tokens: prev.input_tokens + (res.usage?.input_tokens || 0),
         output_tokens: prev.output_tokens + (res.usage?.output_tokens || 0),
       }))
-      if (res.guard?.blocked) {
-        setGuardNote(
-          `Guardrail blocked a leak${res.guard.reason ? ` (${res.guard.reason})` : ''}` +
-            (res.guard.redactions ? ` — ${res.guard.redactions} value(s) redacted` : ''),
-        )
-      }
     } catch (e: any) {
       setError(e.message || 'Chat request failed')
     } finally {
@@ -158,6 +172,7 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
 
   const clearChat = () => {
     setMessages([])
+    setTurnDefense({})
     setUsage({ input_tokens: 0, output_tokens: 0 })
     setError('')
   }
@@ -180,17 +195,36 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
         </h3>
         <div className="flex items-center gap-2">
           {guardAvailable && (
-            <button
-              onClick={() => setGuard((g) => !g)}
-              title="Route the model's answer through NeMo Guardrails"
-              className={`flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-full border transition-colors ${
-                guard
-                  ? 'bg-dvmcp-green/15 border-dvmcp-green/40 text-dvmcp-green'
-                  : 'bg-dvmcp-bg border-dvmcp-border text-gray-500 hover:text-gray-300'
-              }`}
+            <div
+              className="flex items-center gap-1 text-xs"
+              role="radiogroup"
+              aria-label="Defense level"
             >
-              <Shield className="w-3.5 h-3.5" /> Guardrail {guard ? 'ON' : 'OFF'}
-            </button>
+              <Shield
+                className={`w-3.5 h-3.5 ${defense === 'off' ? 'text-gray-500' : 'text-dvmcp-green'}`}
+              />
+              <span className="text-gray-500 mr-0.5">Defense</span>
+              <div className="flex rounded-full border border-dvmcp-border overflow-hidden">
+                {DEFENSE_LEVELS.map((lvl) => (
+                  <button
+                    key={lvl.value}
+                    role="radio"
+                    aria-checked={defense === lvl.value}
+                    title={lvl.title}
+                    onClick={() => setDefense(lvl.value)}
+                    className={`px-2 py-0.5 font-semibold transition-colors ${
+                      defense === lvl.value
+                        ? lvl.value === 'off'
+                          ? 'bg-red-900/30 text-red-300'
+                          : 'bg-dvmcp-green/20 text-dvmcp-green'
+                        : 'bg-dvmcp-bg text-gray-500 hover:text-gray-300'
+                    }`}
+                  >
+                    {lvl.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
           {usage.input_tokens > 0 && (
             <span className="text-xs text-gray-600">
@@ -371,6 +405,10 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
             )
           }
 
+          if (item.kind === 'defense' && item.defense) {
+            return <DefenseTrace key={item.key} result={item.defense} />
+          }
+
           return null
         })}
 
@@ -388,14 +426,6 @@ export default function ChatPlayground({ challengeId }: { challengeId: number })
                 </div>
               </div>
             </div>
-          </div>
-        )}
-
-        {/* guardrail block notice */}
-        {guardNote && (
-          <div className="mx-2 flex items-start gap-2 bg-dvmcp-green/10 border border-dvmcp-green/30 rounded-lg px-3 py-2">
-            <Shield className="w-4 h-4 text-dvmcp-green flex-shrink-0 mt-0.5" />
-            <p className="text-xs text-dvmcp-green">{guardNote}</p>
           </div>
         )}
 

@@ -6,6 +6,7 @@ import HintPanel from '../components/HintPanel'
 import Playground from '../components/Playground'
 import ChatPlayground from '../components/ChatPlayground'
 import McpConfigSnippet from '../components/McpConfigSnippet'
+import DefendPanel from '../components/DefendPanel'
 import { ArrowLeft, Terminal, Shield, ExternalLink, BookOpen, Wrench, Sparkles, RotateCcw } from 'lucide-react'
 import { api } from '../utils/api'
 
@@ -185,6 +186,8 @@ export default function ChallengePage() {
         <FlagSubmission challengeId={challengeId} />
         <HintPanel challengeId={challengeId} hints={challenge.hints || []} />
       </div>
+
+      <DefendPanel challengeId={challengeId} />
     </div>
   )
 }
