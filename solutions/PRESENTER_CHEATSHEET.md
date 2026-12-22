@@ -183,7 +183,8 @@ While it is **Off**, the guardrail content stays hidden, so the room meets the a
 **The loop for each challenge:**
 1. Attack on **Off**: it leaks.
 2. Switch to **Full** and turn on **👁 Monitor only**, then send the *same sentence*. It still leaks, but the amber trace says "N checks would have blocked this". The guardrails *saw* the attack.
-3. Turn **Monitor only** off and send it again. Now it's blocked, and the green trace shows which layer stopped it and why.
+3. Turn **Monitor only** off and send it again. Now it's blocked, and the green trace shows which layer stopped it and why. The first line of the trace sums up the turn in plain words (e.g. "L4 denied 1 tool call. The turn continued, and the final answer passed the output check.").
+   Each line in the trace is one check. A block only stops the thing on that line; the turn keeps going so later layers can catch what's left (defense in depth). Only an L2 block ends the turn.
 4. Open the **Defend: why it worked & how to fix** card below the flag box.
 
 **The four lines to land:**
