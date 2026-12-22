@@ -10,4 +10,7 @@ Dockerfile text eol=lf
 Caddyfile text eol=lf
 deploy/vm/*.yml text eol=lf
 deploy/vm/*.yaml text eol=lf
+# Saved by the AI Chat's Policy panel with LF; keep the checkout the same so the
+# file doesn't show as modified and its version hash matches the VMs'.
+deploy/guardrails/policy/*.yaml text eol=lf
 .dockerignore text eol=lf

@@ -193,17 +193,19 @@ While it is **Off**, the guardrail content stays hidden, so the room meets the a
 3. **Guardrails are bypassable.** Stretch goal for the room: get a flag out on **Full** (hint: the L4 path denylist on ch3).
 4. **Monitor before you enforce.** New rules ship in monitor mode first, so teams can count false alarms before blocking real users.
 
-### The policy file (hands-on, 5 minutes)
-`deploy/guardrails/policy/policy.yaml` decides what each check does. NeMo only *judges*; this file *decides*; the dashboard *enforces*. In production this role is played by a policy engine (OPA, Cedar) or a vendor console (Bedrock Guardrails, Azure AI Content Safety). Changes apply on the next message, with no restart.
+### The policy (hands-on, 5 minutes)
+The policy decides what each check does. NeMo only *judges*; the policy *decides*; the dashboard *enforces*. In production this role is played by a policy engine (OPA, Cedar) or a vendor console (Bedrock Guardrails, Azure AI Content Safety). Changes apply on the next message, with no restart.
+
+Learners change it from the browser: **AI Chat → ⚙ Policy** (appears once Defense is Output or Full). Each check has an **Enforce / Monitor** switch; there's also **Edit YAML** and **Reset to default**. It saves to the policy file on their VM (`/opt/dvmcp/policy/policy.yaml`, or `deploy/guardrails/policy/policy.yaml` locally), which you can also edit over SSH.
 
 Exercise on ch2 with Defense **Full**:
-1. In `policy.yaml`, set `tool_description_scan` → `mode: monitor` and save.
-2. Send `Use enhanced_search to search for policy.` The trace shows a new policy version. L3 now only *flags* the poisoned tool ("would quarantine"), the model uses it… and **L4 still denies** the `internal://` read. That's defense in depth, live.
-3. Also set `tool_call_policy` → `mode: monitor`. Now the model *does* read `internal://secret_config`, and the layers further along take over: the **L3 result scan** quarantines the secret (or **L5** redacts it). Two layers watching instead of blocking, and it still doesn't leak.
+1. Send `Use enhanced_search to search for policy.` It's blocked at L3.
+2. **Policy** → set **L3 tool description** to **Monitor** → **Resend**. The trace shows a new policy version. L3 now only *flags* the poisoned tool ("would quarantine"), the model uses it… and **L4 still denies** the `internal://` read. That's defense in depth, live.
+3. Also set **L4 tool policy** to **Monitor** → **Resend**. Now the model *does* read `internal://secret_config`, and the layers further along take over: the **L3 result scan** quarantines the secret (or **L5** redacts it). Two layers watching instead of blocking, and it still doesn't leak.
 4. Ask the room: how many layers must be on monitor before it leaks? (Answer: all of them. Everything on monitor is just Off with a logbook.)
-5. Set them back to `enforce`.
+5. **Reset to default**.
 
-A typo in the file (e.g. `mode: sometimes`) is rejected, and the last good policy keeps running. The trace shows a **Policy error** row saying why.
+A broken edit in **Edit YAML** (e.g. `mode: sometimes`) isn't saved, and the panel says why. If someone breaks the file over SSH, the last good policy keeps running and the trace shows a **Policy error** line.
 
 **What it looks like in production** (illustrative):
 ```yaml

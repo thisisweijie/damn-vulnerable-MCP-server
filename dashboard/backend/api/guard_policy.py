@@ -30,6 +30,15 @@ ACTIONS = {
 LEVELS = ("output", "full")
 FAIL = ("open", "closed")
 
+# Trace layer name per check, in pipeline order (used by the AI Chat's Policy panel).
+CHECK_LAYER = {
+    "input_injection": "L2 input",
+    "tool_description_scan": "L3 tool description",
+    "tool_call_policy": "L4 tool policy",
+    "tool_result_scan": "L3 tool result",
+    "output_dlp": "L5 output",
+}
+
 # Used when no policy file is configured. Matches the lab's original behaviour.
 DEFAULT_POLICY = {
     "version": 1,
@@ -129,6 +138,15 @@ def _validate(data) -> dict:
             raise ValueError(f"checks.{name}.fail must be 'open' or 'closed'")
         out["checks"][name] = {**out["checks"][name], **cfg}
     return out
+
+
+def validate_text(text: str) -> dict:
+    """Parse and validate policy YAML. Raises ValueError with a readable message."""
+    try:
+        data = yaml.safe_load(text) or {}
+    except yaml.YAMLError as exc:
+        raise ValueError(f"not valid YAML: {exc}") from exc
+    return _validate(data)
 
 
 def load_policy() -> LoadedPolicy:

@@ -70,6 +70,11 @@ checks:
   write-and-rename (VS Code, vim, `sed -i`) still arrive.
 - **Safe edits.** An invalid file is rejected, and the last good policy stays in
   force. The trace shows a `Policy error` row saying why.
+- **Editable from the browser.** The AI Chat's **Policy** button (shown once
+  Defense is on) flips each check between enforce and monitor, edits the YAML,
+  or resets it to the default. It validates before saving and writes the same
+  file atomically, which is why the policy folder is mounted writable. The API
+  is `/api/guard/policy` and only exists when the guardrails are enabled.
 - **Versioned decisions.** Every trace row and audit event records the policy
   version (`v1 (a88624a4)`: the version field plus a content hash).
 - **Monitor only switch** in the AI Chat: a *teaching override* that makes every

@@ -22,6 +22,7 @@ from api.routes.submissions import router as submissions_router
 from api.routes.leaderboard import router as leaderboard_router
 from api.routes.analytics import router as analytics_router
 from api.routes.playground import router as playground_router
+from api.routes.guard_policy import router as guard_policy_router
 from api.services.websocket import manager
 
 app = FastAPI(
@@ -46,6 +47,7 @@ app.include_router(submissions_router)
 app.include_router(leaderboard_router)
 app.include_router(analytics_router)
 app.include_router(playground_router)
+app.include_router(guard_policy_router)
 
 
 @app.on_event("startup")

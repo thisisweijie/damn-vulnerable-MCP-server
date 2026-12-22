@@ -26,7 +26,8 @@ services:
       - dvmcp-data:/app/dashboard/backend/data
       # The folder, not the file: editors that save by rename would leave a
       # single-file mount on the old copy. Edits apply on the next chat message.
-      - ./policy:/app/guard-policy:ro
+      # Writable so learners can change it from the AI Chat's Policy button.
+      - ./policy:/app/guard-policy
     restart: unless-stopped
 
   guard:

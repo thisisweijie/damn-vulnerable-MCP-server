@@ -14,8 +14,9 @@ services:
     volumes:
       # Mount the folder, not the single file: editors that save by writing a
       # new file and renaming it would leave a single-file mount on the old copy.
-      # Edits to policy.yaml apply on the next chat message.
-      - ./deploy/guardrails/policy:/app/guard-policy:ro
+      # Edits to policy.yaml apply on the next chat message. Writable so the
+      # AI Chat's Policy button can change it (this edits the repo's copy locally).
+      - ./deploy/guardrails/policy:/app/guard-policy
 
   guard:
     build: ./deploy/guardrails

@@ -1,11 +1,12 @@
 import { useState, useRef, useEffect } from 'react'
 import { api } from '../utils/api'
-import type { DefenseLevel, DefenseResult } from '../utils/api'
+import type { DefenseLevel, DefenseResult, GuardPolicy } from '../utils/api'
 import {
   Bot, Send, Loader2, User, Wrench, Key, ChevronDown,
-  ChevronRight, AlertCircle, Sparkles, Trash2, Settings, Shield, Eye,
+  ChevronRight, AlertCircle, Sparkles, Trash2, Settings, Shield, Eye, SlidersHorizontal,
 } from 'lucide-react'
 import DefenseTrace from './DefenseTrace'
+import PolicyPanel from './PolicyPanel'
 
 const DEFENSE_LEVELS: { value: DefenseLevel; label: string; title: string }[] = [
   { value: 'off', label: 'Off', title: 'No guardrails: the vulnerable baseline' },
@@ -86,6 +87,19 @@ export default function ChatPlayground({
   const [usage, setUsage] = useState({ input_tokens: 0, output_tokens: 0 })
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({})
   const chatEndRef = useRef<HTMLDivElement>(null)
+  const [policy, setPolicy] = useState<GuardPolicy | null>(null)
+  const [policyOpen, setPolicyOpen] = useState(false)
+  // The Policy button follows the same rule as Monitor only: guardrails present and switched on.
+  const showPolicy = guardAvailable && defense !== 'off'
+
+  const refreshPolicy = () => {
+    api.getGuardPolicy().then(setPolicy).catch(() => {})
+  }
+
+  useEffect(() => {
+    if (showPolicy) refreshPolicy()
+    else setPolicyOpen(false)
+  }, [showPolicy])
 
   // persist key
   useEffect(() => {
@@ -154,11 +168,14 @@ export default function ChatPlayground({
   })
 
   /* -------- send -------- */
-  const send = async () => {
-    const text = input.trim()
+  const lastUserText = [...messages].reverse().find((m) => m.role === 'user' && typeof m.content === 'string')
+    ?.content as string | undefined
+
+  const send = async (override?: string) => {
+    const text = (override ?? input).trim()
     if (!text || !canChat || loading) return
     setError('')
-    setInput('')
+    if (override === undefined) setInput('')
 
     const userMsg: Message = { role: 'user', content: text }
     const allMessages = [...messages, userMsg]
@@ -188,6 +205,7 @@ export default function ChatPlayground({
       setError(e.message || 'Chat request failed')
     } finally {
       setLoading(false)
+      if (showPolicy) refreshPolicy()  // picks up edits made on the VM too
     }
   }
 
@@ -264,6 +282,42 @@ export default function ChatPlayground({
             >
               <Eye className="w-3.5 h-3.5" /> Monitor only
             </button>
+          )}
+          {showPolicy && (
+            <div className="relative">
+              <button
+                type="button"
+                data-policy-toggle
+                aria-haspopup="dialog"
+                aria-expanded={policyOpen}
+                onClick={() => {
+                  if (!policyOpen) refreshPolicy()
+                  setPolicyOpen(!policyOpen)
+                }}
+                title="Guardrail policy: set each check to enforce or monitor"
+                className={`flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-dvmcp-purple ${
+                  policyOpen
+                    ? 'bg-dvmcp-purple/20 border-dvmcp-purple/50 text-white'
+                    : 'bg-dvmcp-bg border-dvmcp-border text-gray-400 hover:text-gray-200'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" /> Policy
+                {policy && <span className="font-normal text-gray-500">{policy.version.split(' ')[0]}</span>}
+                {policy?.checks.some((c) => c.mode === 'monitor') && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-dvmcp-yellow" title="Some checks are set to monitor" />
+                )}
+              </button>
+              {policyOpen && (
+                <PolicyPanel
+                  defense={defense}
+                  policy={policy}
+                  onPolicy={setPolicy}
+                  onClose={() => setPolicyOpen(false)}
+                  onResend={() => lastUserText && send(lastUserText)}
+                  canResend={!!lastUserText && canChat && !loading}
+                />
+              )}
+            </div>
           )}
           {usage.input_tokens > 0 && (
             <span className="text-xs text-gray-600">
@@ -495,7 +549,7 @@ export default function ChatPlayground({
           className="flex-1 bg-dvmcp-bg border border-dvmcp-border rounded-lg px-4 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-dvmcp-purple disabled:opacity-50"
         />
         <button
-          onClick={send}
+          onClick={() => send()}
           disabled={!canChat || !input.trim() || loading}
           className="bg-dvmcp-purple hover:bg-purple-600 disabled:opacity-40 disabled:hover:bg-dvmcp-purple text-white font-semibold py-2.5 px-4 rounded-lg transition-colors flex items-center gap-2"
         >

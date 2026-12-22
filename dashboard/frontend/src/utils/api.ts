@@ -23,6 +23,26 @@ export interface DefenseResult {
   would_block?: number
 }
 
+export type PolicyMode = 'enforce' | 'monitor'
+
+export interface GuardPolicyCheck {
+  name: string
+  layer: string
+  mode: PolicyMode
+  action: string
+  /** Defense levels that run this check, e.g. ['full'] or ['output', 'full']. */
+  active_in: ('output' | 'full')[]
+}
+
+export interface GuardPolicy {
+  text: string
+  version: string
+  error: string | null
+  editable: boolean
+  readonly_reason: string
+  checks: GuardPolicyCheck[]
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = localStorage.getItem('dvmcp_token')
   const headers: Record<string, string> = {
@@ -124,6 +144,14 @@ export const api = {
         body: JSON.stringify({ api_key: apiKey, messages, model, defense, monitor }),
       },
     ),
+
+  // Guardrail policy (the AI Chat's Policy button)
+  getGuardPolicy: () => request<GuardPolicy>('/guard/policy'),
+  setCheckMode: (name: string, mode: PolicyMode) =>
+    request<GuardPolicy>(`/guard/policy/checks/${name}`, { method: 'PATCH', body: JSON.stringify({ mode }) }),
+  saveGuardPolicy: (text: string) =>
+    request<GuardPolicy>('/guard/policy', { method: 'PUT', body: JSON.stringify({ text }) }),
+  resetGuardPolicy: () => request<GuardPolicy>('/guard/policy/reset', { method: 'POST' }),
 
   playgroundReset: (challengeId: number) =>
     request<{ status: string; message: string }>(`/playground/${challengeId}/reset`, {
