@@ -1,9 +1,17 @@
+# Stage 1: build the dashboard. Node and node_modules stay in this stage only.
+FROM node:20-slim AS frontend
+WORKDIR /build
+COPY dashboard/frontend/package.json dashboard/frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY dashboard/frontend/ ./
+RUN npm run build
+
+# Stage 2: the lab. Python plus the tools challenge 9 shells out to (ping,
+# traceroute, DNS). Nothing here needs Node at runtime.
 FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install system dependencies. Challenge 9 shells out to ping, traceroute, and DNS tools.
-# Node builds the dashboard that FastAPI serves on port 8081.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     supervisor \
     curl \
@@ -11,20 +19,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     traceroute \
     dnsutils \
     net-tools \
-    nodejs \
-    npm \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy project files
-COPY . /app/
-
-# Install Python dependencies
+# Install Python dependencies before copying the code, so code changes don't
+# reinstall them.
+COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Build the dashboard. FastAPI serves dashboard/frontend/dist when that directory exists.
-WORKDIR /app/dashboard/frontend
-RUN npm install && npm run build
-WORKDIR /app
+# Copy project files (.dockerignore keeps .env, .git and node_modules out)
+COPY . /app/
+
+# The built dashboard. FastAPI serves dashboard/frontend/dist when that directory exists.
+COPY --from=frontend /build/dist /app/dashboard/frontend/dist
 
 # Copy supervisord configuration
 COPY supervisord.conf /etc/supervisor/conf.d/supervisord.conf
