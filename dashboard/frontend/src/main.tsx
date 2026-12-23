@@ -9,6 +9,7 @@ import LeaderboardPage from './pages/Leaderboard'
 import ProfilePage from './pages/Profile'
 import AnalyticsPage from './pages/Analytics'
 import LoginPage from './pages/Login'
+import GuidePage from './pages/Guide'
 
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -51,6 +52,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <Route path="/" element={<Layout />}>
             <Route index element={<Dashboard />} />
             <Route path="challenge/:id" element={<ChallengePage />} />
+            <Route path="guide" element={<GuidePage />} />
             <Route path="leaderboard" element={<LeaderboardPage />} />
             <Route path="profile" element={<ProfilePage />} />
             <Route path="analytics" element={<AnalyticsPage />} />

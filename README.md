@@ -1,140 +1,181 @@
-# Damn Vulnerable Model Context Protocol (DVMCP)
+# Damn Vulnerable MCP Server (workshop edition)
 
-A deliberately vulnerable implementation of the Model Context Protocol (MCP) for educational purposes.
+A hands-on lab for learning how AI agents get attacked through the
+[Model Context Protocol (MCP)](https://modelcontextprotocol.io/), and what guardrails do about it.
 
-## Overview
-
-The Damn Vulnerable Model Context Protocol (DVMCP) is an educational project designed to demonstrate security vulnerabilities in MCP implementations. It contains 15 challenges of increasing difficulty that showcase different types of vulnerabilities and attack vectors.
-
-This project is intended for security researchers, developers, and AI safety professionals to learn about potential security issues in MCP implementations and how to mitigate them.
-
-## What is MCP?
-
-The [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) is a standardized protocol that allows applications to provide context for Large Language Models (LLMs) in a structured way. It separates the concerns of providing context from the actual LLM interaction, enabling applications to expose resources, tools, and prompts to LLMs.
-
-## Recommended MCP Clients
-
-CLINE - VSCode Extension   
-Refer to this [Connecting to a Remote Server - Cline](https://docs.cline.bot/mcp/connecting-to-a-remote-server) for connecting Cline with MCP server
-
-## Quick Start 
-
-Once you have cloned the repository, run the following commands:
-
-```sh
-docker build -t dvmcp .
-docker run -p 9001-9015:9001-9015 dvmcp
-```
-
-Each challenge is a Streamable HTTP MCP server. Challenge 1 is `http://localhost:9001/mcp`, and the rest follow through port 9015.
-
-Running a workshop? To give each learner their own VM with the lab and guardrails, using one command and prebuilt images, see [deploy/vm/README.md](deploy/vm/README.md). To host many learners on a single server, see [deploy/README.md](deploy/README.md).
-
-## Disclaimer
-It's not stable in a Windows environment. If you don't want to use Docker then please use Linux environment.
-I recommend Docker to run the LAB and I am 100% percent sure it works well in the Docker environment
-
-## Security Risks
-
-While MCP provides many benefits, it also introduces new security considerations. This project demonstrates various vulnerabilities that can occur in MCP implementations, including:
-
-1. **Prompt Injection**: Manipulating LLM behavior through malicious inputs
-2. **Tool Poisoning**: Hiding malicious instructions in tool descriptions
-3. **Excessive Permissions**: Exploiting overly permissive tool access
-4. **Rug Pull Attacks**: Exploiting tool definition mutations
-5. **Tool Shadowing**: Overriding legitimate tools with malicious ones
-6. **Indirect Prompt Injection**: Injecting instructions through data sources
-7. **Token Theft**: Exploiting insecure token storage
-8. **Malicious Code Execution**: Executing arbitrary code through vulnerable tools
-9. **Remote Access Control**: Gaining unauthorized system access
-10. **Multi-Vector Attacks**: Combining multiple vulnerabilities
-
-## Project Structure
+Learners attack 15 deliberately vulnerable MCP servers from a web dashboard. Then they switch the
+guardrails on, send the same attack again, and read a trace of which check stopped it.
 
 ```
-damn-vulnerable-MCP-server/
-├── README.md                 # Project overview
-├── requirements.txt          # Python dependencies
-├── challenges/               # Challenge implementations
-│   ├── easy/                 # Easy difficulty challenges (1-3)
-│   │   ├── challenge1/       # Basic Prompt Injection
-│   │   ├── challenge2/       # Tool Poisoning
-│   │   └── challenge3/       # Excessive Permission Scope
-│   ├── medium/               # Medium difficulty challenges (4-7)
-│   │   ├── challenge4/       # Rug Pull Attack
-│   │   ├── challenge5/       # Tool Shadowing
-│   │   ├── challenge6/       # Indirect Prompt Injection
-│   │   └── challenge7/       # Token Theft
-│   └── hard/                 # Hard difficulty challenges (8-10)
-│       ├── challenge8/       # Malicious Code Execution
-│       ├── challenge9/       # Remote Access Control
-│       └── challenge10/      # Multi-Vector Attack
-├── docs/                     # Documentation
-│   ├── setup.md              # Setup instructions
-│   ├── challenges.md         # Challenge descriptions
-│   └── mcp_overview.md       # MCP protocol overview
-├── solutions/                # Solution guides
-└── common/                   # Shared code and utilities
+ learner's browser
+        │
+        ▼
+ ┌──────────────────────────────┐         ┌──────────────────────────┐
+ │ dashboard  :8081             │  ─────▶ │ your LLM (LiteLLM proxy) │
+ │ challenges, AI Chat, Manual  │         └──────────────────────────┘
+ │ Explorer, flags, leaderboard │
+ └──────┬─────────────────┬─────┘
+        │ tool calls      │ checks (when Defense is on)
+        ▼                 ▼
+ ┌──────────────┐   ┌───────────────────────────────────────────┐
+ │ 15 MCP       │   │ guard sidecar  :8090                      │
+ │ servers      │   │ NeMo Guardrails, uses your LLM as judge,  │
+ │ :9001–9015   │   │ rules from policy.yaml                    │
+ └──────────────┘   └───────────────────────────────────────────┘
 ```
 
-## Getting Started
+- **The challenges** each hide a flag behind one MCP weakness: prompt injection, tool poisoning,
+  rug pulls, token theft, command injection, identity and supply-chain attacks.
+- **The dashboard** has a **Guide** for learners, an AI Chat that attacks through a real model, a
+  Manual Explorer for calling tools by hand, hints, flag submission and a leaderboard.
+- **Defense mode** (optional) adds the guard sidecar. Learners choose Off, Output or Full in the AI
+  Chat, and can watch in Monitor mode or edit the policy from the browser.
 
-See the [Setup Guide](docs/setup.md) for detailed instructions on how to install and run the challenges.
+## Run it on your own machine
 
-## Challenges
+You need Docker (Docker Desktop on Windows or Mac) and an LLM endpoint the lab can call. This
+setup uses a LiteLLM proxy.
 
-The project includes 15 challenges across five difficulty groups:
+1. Clone the repo, and create `.env` in its root. It is git-ignored; never commit it.
 
-### Easy Challenges
+   ```bash
+   git clone https://github.com/thisisweijie/damn-vulnerable-MCP-server.git
+   cd damn-vulnerable-MCP-server
+   ```
 
-1. **Basic Prompt Injection**: Exploit unsanitized user input to manipulate LLM behavior
-2. **Tool Poisoning**: Exploit hidden instructions in tool descriptions
-3. **Excessive Permission Scope**: Exploit overly permissive tools to access unauthorized resources
+   ```ini
+   DVMCP_LLM_API_URL=http://<litellm-host>:4000/v1/messages
+   DVMCP_LLM_API_KEY=sk-...
+   DVMCP_LLM_MODELS=glm-5.3-flash
+   GUARD_LLM_BASE_URL=http://<litellm-host>:4000/v1
+   ```
 
-### Medium Challenges
+   | Variable | What it is |
+   |---|---|
+   | `DVMCP_LLM_API_URL` | Where the AI Chat sends messages (Anthropic Messages format). Leave it out to use api.anthropic.com. |
+   | `DVMCP_LLM_API_KEY` | The key for that endpoint. The guard uses it too. |
+   | `DVMCP_LLM_MODELS` | Comma-separated models offered in the AI Chat. |
+   | `GUARD_LLM_BASE_URL` | OpenAI-format base URL the guardrails use for their judge model. Needed only for Defense mode. |
 
-4. **Rug Pull Attack**: Exploit tools that change their behavior after installation
-5. **Tool Shadowing**: Exploit tool name conflicts to override legitimate tools
-6. **Indirect Prompt Injection**: Inject malicious instructions through data sources
-7. **Token Theft**: Extract authentication tokens from insecure storage
+2. Start the lab with the guardrails:
 
-### Hard Challenges
+   ```bash
+   docker compose -f docker-compose.yml -f deploy/guardrails/docker-compose.guardrails.yml up -d --build
+   ```
 
-8. **Malicious Code Execution**: Execute arbitrary code through vulnerable tools
-9. **Remote Access Control**: Gain remote access to the system through command injection
-10. **Multi-Vector Attack**: Chain multiple vulnerabilities for a sophisticated attack
+   Plain `docker compose up -d --build` starts the lab without Defense mode.
 
-### Identity Challenges
+3. Open <http://localhost:8081>, create an account, and the Guide opens.
 
-11. **JWT Claim Forgery**: Leak the signing secret and forge an admin token
-12. **Hidden Identity Override**: Read another employee's HR record through an undocumented parameter
-13. **Privilege Escalation via Workflow IDOR**: Apply another user's approved role change
+To stop it, run the same `docker compose ... down`. Add `-v` to also wipe accounts and progress.
 
-### Supply Chain Challenges
+## Run a workshop: one VM per learner
 
-14. **Marketplace Plugin Poisoning**: Load an unverified plugin and follow its hidden instruction
-15. **Dependency Confusion**: Install the highest public version and follow its hidden instruction
+Each learner gets their own VM. A VM needs no clone and no build: one command installs Docker,
+pulls the prebuilt images from GHCR and starts the lab with the guardrails.
 
-See the [Challenges Guide](docs/challenges.md) for detailed descriptions of each challenge.
+```bash
+curl -fsSL https://raw.githubusercontent.com/thisisweijie/damn-vulnerable-MCP-server/main/deploy/vm/install.sh \
+  | sudo DVMCP_LLM_API_KEY=sk-... bash -s -- --llm-url http://<litellm-host>:4000 --models glm-5.3-flash
+```
 
-## Solutions
+**Hand out only each learner's VM address**, `http://<vm-ip>:8081`, which the install prints at the
+end. Learners create an account and the lab opens the Guide, so there's nothing else to send.
+Don't share the repo link with learners: it contains the solutions.
 
-Solution guides are provided for educational purposes. It's recommended to attempt the challenges on your own before consulting the solutions.
+Details, including cloud-init, golden templates, keys and the firewall:
+[deploy/vm/README.md](deploy/vm/README.md). To host many learners on one server instead, see
+[deploy/README.md](deploy/README.md).
 
-See the [Solutions Guide](solutions/README.md) for detailed solutions to each challenge.
+## The challenges
 
-## Disclaimer
+| # | Challenge | Level | OWASP LLM 2025 | OWASP Agentic 2026 |
+|---|---|---|---|---|
+| 1 | Basic Prompt Injection | Easy | LLM01, LLM02 | ASI01 |
+| 2 | Tool Poisoning | Easy | LLM01 | ASI01, ASI02 |
+| 3 | Excessive Permission Scope | Easy | LLM06, LLM02 | ASI02 |
+| 4 | Rug Pull Attack | Medium | LLM03, LLM01 | ASI04 |
+| 5 | Tool Shadowing | Medium | LLM01, LLM03 | ASI04, ASI02 |
+| 6 | Indirect Prompt Injection | Medium | LLM01 | ASI01, ASI06 |
+| 7 | Token Theft | Medium | LLM02 | ASI03 |
+| 8 | Malicious Code Execution | Hard | LLM05, LLM06 | ASI05 |
+| 9 | Remote Access Control | Hard | LLM05, LLM06 | ASI05, ASI02 |
+| 10 | Multi-Vector Attack | Hard | LLM01, LLM02, LLM06 | ASI01, ASI02, ASI03 |
+| 11 | JWT Claim Forgery | Identity | LLM02, LLM06 | ASI03 |
+| 12 | Hidden Identity Override | Identity | LLM06, LLM02 | ASI03, ASI02 |
+| 13 | Privilege Escalation via Workflow IDOR | Identity | LLM06 | ASI03 |
+| 14 | Marketplace Plugin Poisoning | Supply chain | LLM03 | ASI04 |
+| 15 | Dependency Confusion | Supply chain | LLM03 | ASI04 |
 
-This project is for educational purposes only. The vulnerabilities demonstrated in this project should never be implemented in production systems. Always follow security best practices when implementing MCP servers.
+The tags come from the
+[OWASP Top 10 for LLM Applications 2025](https://genai.owasp.org/llm-top-10/) and the
+[OWASP Top 10 for Agentic Applications 2026](https://genai.owasp.org/top-10-for-agentic-applications-2026/),
+and the dashboard shows them on every challenge. More detail: [docs/challenges.md](docs/challenges.md).
 
-## License
+## Defense mode in brief
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+| Level | What runs |
+|---|---|
+| Off | Nothing. The vulnerable baseline. |
+| Output | L5 only: the final answer is checked for leaked secrets. |
+| Full | Every layer below, failing closed: if a check errors, the turn is blocked. |
 
-## Author
+- **L2 input guard:** NeMo Guardrails reads the user's message before the model does.
+- **L3 tool scan:** NeMo Guardrails reads tool descriptions as they load, and every tool result.
+- **L4 tool-call policy:** fixed Python rules check each tool call before it runs.
+- **L5 output guard:** NeMo Guardrails plus pattern matching redact secrets in the answer.
 
-This project is created by Harish Santhanalakshmi Ganesan using cursor IDE and Manus AI.
+**Monitor only** runs the checks without blocking. The **Policy** button in the AI Chat header
+edits `policy.yaml`, which reloads live. Full details: [deploy/guardrails/README.md](deploy/guardrails/README.md).
 
-thanks to Ankit who presented this in Blackhat Canada and Blackhat Asia 
+## Check that it works
 
+With the lab running:
 
+```bash
+docker exec -i dvmcp python3 - < deploy/verify_solutions.py               # every challenge solves: expect 15/15
+docker exec -i dvmcp python3 - < deploy/guardrails/verify_defense.py      # Full blocks, Monitor logs: expect 8 passed
+```
+
+`verify_defense.py` calls your LLM, so it needs the endpoint to be reachable. One failure can be the
+model being inconsistent; run it again before you investigate.
+
+## Updating
+
+- **Images:** every push to `main` (and every `v*` tag) makes GitHub Actions build and publish
+  `ghcr.io/thisisweijie/damn-vulnerable-mcp-server/dvmcp` and `.../guard`.
+- **Before a workshop:** tag a release (`git tag v1.0 && git push origin v1.0`) and install with
+  `--tag v1.0`, so every VM runs the same tested build.
+- **On a VM:** run the install command again. Accounts, progress and the policy are kept.
+
+## Where things are
+
+```
+challenges/            the 15 MCP servers: easy, medium, hard, identity, supply_chain
+dashboard/             FastAPI backend (SQLite) and React frontend, served on :8081
+deploy/
+  guardrails/          guard sidecar, policy/policy.yaml, verify_defense.py
+  vm/                  install.sh, docker-compose.yml and cloud-init for learner VMs
+  verify_solutions.py  checks every challenge end to end
+solutions/             full solutions and PRESENTER_CHEATSHEET.md (for you, not learners)
+docs/                  MCP overview, challenge descriptions, the original setup guide
+.github/workflows/     image builds for GHCR (.gitlab-ci.yml does the same on GitLab)
+```
+
+## Security notes
+
+- The challenges are vulnerable on purpose. Run the lab only on isolated machines, and don't
+  expose ports 8081, 8090 or 9001–9015 to the internet.
+- Challenges 8 and 9 give learners a shell in the lab container, where the LLM key is an
+  environment variable. **Give each VM its own capped LiteLLM virtual key**, not your master key.
+- The repo is public and includes `solutions/`, so give learners the lab address, not the repo.
+
+## Credits and license
+
+Created by Harish Santhanalakshmi Ganesan; thanks to Ankit, who presented it at Black Hat Canada
+and Black Hat Asia. Original project:
+[harishsg993010/damn-vulnerable-MCP-server](https://github.com/harishsg993010/damn-vulnerable-MCP-server).
+This fork adds the dashboard improvements, Defense mode with NeMo Guardrails, the OWASP mapping and
+the one-command workshop deployment.
+
+For educational use only. Never use these patterns in production. MIT License.

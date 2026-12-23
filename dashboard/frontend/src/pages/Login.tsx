@@ -23,7 +23,8 @@ export default function LoginPage() {
         : await api.login(username, password)
       setToken(res.token)
       setUser(res.user)
-      navigate('/')
+      // New accounts start with the Guide; returning players go straight to the challenges.
+      navigate(isRegister ? '/guide' : '/')
     } catch (e: any) {
       setError(e.message)
     }
@@ -88,6 +89,9 @@ export default function LoginPage() {
             {isRegister ? 'Already have an account? Sign in' : "Don't have an account? Register"}
           </button>
         </form>
+        <p className="text-center text-sm text-gray-500 mt-4">
+          New here? Create an account, then read the Guide.
+        </p>
       </div>
     </div>
   )

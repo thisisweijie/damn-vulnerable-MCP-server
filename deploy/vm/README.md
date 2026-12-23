@@ -86,6 +86,14 @@ Learners only need **8081**, the dashboard. Ports 9001–9015 are the raw MCP se
 for the Manual Explorer with an external MCP client. Port 8090 is the guard demo page. Don't expose
 any of them to the internet: the challenges are vulnerable on purpose.
 
+### Handing out the lab
+
+- Give each learner only their VM's address, `http://<vm-ip>:8081`. The install prints it at the
+  end. Put it on a card at each seat, or paste it in the workshop chat.
+- Learners create their own account, and the lab opens the **Guide** tab: what MCP is, how to do a
+  challenge, and how to use Defense. They don't need anything else.
+- Don't share the repo link with learners: it contains the solutions.
+
 ## 3. Day to day
 
 | Task | Command (on the VM) |

@@ -2,7 +2,7 @@ import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom'
 import { useStore } from '../stores/useStore'
 import { useEffect } from 'react'
 import { api } from '../utils/api'
-import { Shield, Trophy, BarChart3, User, LogOut, Skull } from 'lucide-react'
+import { Shield, Trophy, BarChart3, User, LogOut, Skull, BookOpen } from 'lucide-react'
 
 function loadChallenges(setChallenges: (c: any[]) => void) {
   Promise.all([api.getChallenges(), api.getProgress().catch(() => [])])
@@ -39,6 +39,7 @@ export default function Layout() {
   }, [location.pathname])
 
   const nav = [
+    { to: '/guide', icon: BookOpen, label: 'Guide' },
     { to: '/', icon: Shield, label: 'Challenges' },
     { to: '/leaderboard', icon: Trophy, label: 'Leaderboard' },
     { to: '/analytics', icon: BarChart3, label: 'Analytics' },
