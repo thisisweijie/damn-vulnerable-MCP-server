@@ -1,5 +1,8 @@
 # Presenter Cheat-Sheet
 
+**Start of the session:** learners open their VM address and create an account, and the lab opens
+the **Guide** tab. Give the room five minutes on it before challenge 1.
+
 Every challenge has two ways to run it:
 
 - **Manual Explorer** — click the tool, fill the fields, read the resource. Deterministic; best for *solving* the challenge.

@@ -1,5 +1,8 @@
 # Docker Setup for Damn Vulnerable MCP
 
+> **This is the original Docker guide, for the challenge servers on their own.** To run the full lab
+> (dashboard on port 8081, AI Chat and Defense mode), follow the [README](README.md).
+
 This document provides instructions for building and running the Damn Vulnerable Model Context Protocol (DVMCP) project using Docker.
 
 ## Overview

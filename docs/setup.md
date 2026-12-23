@@ -1,5 +1,9 @@
 # Setup Guide
 
+> **This is the original setup guide, for running the challenge servers on their own.** To run the
+> full lab (dashboard, AI Chat and Defense mode), or to set up learner VMs, follow the
+> [README](../README.md).
+
 This guide provides instructions for setting up and running the Damn Vulnerable Model Context Protocol (DVMCP) challenges.
 
 ## Prerequisites
