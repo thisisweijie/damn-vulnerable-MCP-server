@@ -8,6 +8,7 @@ import ChatPlayground from '../components/ChatPlayground'
 import McpConfigSnippet from '../components/McpConfigSnippet'
 import DefendPanel from '../components/DefendPanel'
 import DefenseFlow from '../components/DefenseFlow'
+import OwaspTags from '../components/OwaspTags'
 import { ArrowLeft, Terminal, Shield, ExternalLink, BookOpen, Wrench, Sparkles, RotateCcw } from 'lucide-react'
 import { api } from '../utils/api'
 import type { DefenseLevel } from '../utils/api'
@@ -125,6 +126,12 @@ export default function ChallengePage() {
                   </li>
                 ))}
               </ul>
+            </div>
+            <div>
+              <span className="text-xs text-gray-500 uppercase tracking-wider">OWASP risks</span>
+              <div className="mt-1">
+                <OwaspTags challengeId={challengeId} />
+              </div>
             </div>
             <div>
               <span className="text-xs text-gray-500 uppercase tracking-wider">Resources</span>
