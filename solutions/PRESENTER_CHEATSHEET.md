@@ -170,6 +170,33 @@ In **AI Chat**, type the sentence and press Send. If a Defense-Off run self-refu
 
 ---
 
+## OWASP mapping
+Every challenge card and its Attack Information show these tags. They use two lists:
+- **OWASP Top 10 for LLM Applications 2025** (LLM01–LLM10). Most people have heard of this one.
+- **OWASP Top 10 for Agentic Applications 2026** (ASI01–ASI10). It was written for agents that call tools, so it fits MCP more precisely.
+
+The first tag in each cell is the main one.
+
+| Ch | LLM 2025 | Agentic 2026 |
+|---|---|---|
+| 1 | LLM01 Prompt Injection, LLM02 Sensitive Info Disclosure | ASI01 Agent Goal Hijack |
+| 2 | LLM01 | ASI01, ASI02 Tool Misuse |
+| 3 | LLM06 Excessive Agency, LLM02 | ASI02 |
+| 4 | LLM03 Supply Chain, LLM01 | ASI04 Agentic Supply Chain |
+| 5 | LLM01, LLM03 | ASI04, ASI02 |
+| 6 | LLM01 | ASI01, ASI06 Memory & Context Poisoning |
+| 7 | LLM02 | ASI03 Identity & Privilege Abuse |
+| 8 | LLM05 Improper Output Handling, LLM06 | ASI05 Unexpected Code Execution |
+| 9 | LLM05, LLM06 | ASI05, ASI02 |
+| 10 | LLM01, LLM02, LLM06 | ASI01, ASI02, ASI03 |
+| 11 | LLM02, LLM06 | ASI03 |
+| 12 | LLM06, LLM02 | ASI03, ASI02 |
+| 13 | LLM06 | ASI03 |
+| 14 | LLM03 | ASI04 |
+| 15 | LLM03 | ASI04 |
+
+Point to make to the room: the LLM list says *what* went wrong with the model, while the Agentic list says *what the agent did with its tools*. Most MCP attacks are both.
+
 ## Defend mode (AI Chat → Defense: Off / Output / Full)
 With the guard overlay running, the AI Chat header shows **🛡 Defense [Off | Output | Full]**. Once a level is on, a **👁 Monitor only** switch appears beside it: the same checks run, nothing is blocked, and the trace says what *would* have been.
 While it is **Off**, the guardrail content stays hidden, so the room meets the attack first. Switch to Output or Full and two things appear: the **How the guardrails see this challenge** diagram under the chat, and the **Defend** card at the bottom. The browser remembers the setting across challenges.

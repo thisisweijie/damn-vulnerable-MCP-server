@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ChevronDown, ChevronRight, ShieldCheck, Wrench, AlertTriangle, Search } from 'lucide-react'
 import { DEFENSE_INFO, LAYERS } from '../data/defenseInfo'
 import type { Coverage } from '../data/defenseInfo'
+import OwaspTags from './OwaspTags'
 
 function Cell({ c }: { c?: Coverage }) {
   if (c === 'yes') return <span className="text-dvmcp-green font-bold">●</span>
@@ -32,6 +33,9 @@ export default function DefendPanel({ challengeId }: { challengeId: number }) {
           <div>
             <span className="text-xs text-gray-500 uppercase tracking-wider">Why it worked</span>
             <p className="text-gray-300 text-sm mt-1">{info.rootCause}</p>
+            <div className="mt-2">
+              <OwaspTags challengeId={challengeId} />
+            </div>
           </div>
 
           <div>
